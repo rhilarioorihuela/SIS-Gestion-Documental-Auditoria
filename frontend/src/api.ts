@@ -1,0 +1,89 @@
+export interface User { id: string; name: string; email: string }
+export interface Audit { id: string; code: string; name: string; entity: string; period: string; stage: string; role: string }
+export interface Receipt { id: string; received: string | null; channel: string; sgd_codes: string[]; completeness: string; late?: boolean | null }
+export interface Letter {
+  id: string; direction: string; kind: string; number: string | null; issued: string | null;
+  entity: string; subject: string; paper_code: string | null; comment: string; unit?: string | null; reference?: string | null; receipts?: Receipt[];
+}
+export interface Notification { effective: string; channel: string; reference: string; document_id: string | null }
+export interface Extension { id: string; reference: string; decision: string; effective: string | null; granted_due: string | null }
+export interface RequestRecord {
+  id: string; letter: Letter; due: string | null; original_due: string | null; deadline: string;
+  notification: Notification | null; business_days: number; items?: Item[]; responses?: Letter[]; extensions: Extension[];
+}
+export interface Item { id: string; request_id: string; parent_id: string | null; numeral: string; text: string; requirements: string[] }
+export interface Assessment {
+  id: string; coverage: string; missing: string; limitations: string; stale: boolean; number: number; origin: string;
+}
+export interface MatrixRow extends Item {
+  letter_number: string; due: string | null; deadline: string; assessment: Assessment | null;
+  evidence_count: number; proposed_count: number;
+}
+export interface Dashboard {
+  issued: number; received: number; requests: number; items: number; documents: number; indexed: number;
+  pending_jobs: number; exceptions: number; overdue: number; coverage: Record<string, number>;
+  recent: Letter[]; deadlines: RequestRecord[];
+}
+export interface Occurrence { id: string; path: string; letter_id: string | null; receipt_id: string | null; package_id: string | null }
+export interface DocumentRecord {
+  id: string; name: string; sha256: string; size: number; group: string; code: string | null;
+  status: string; created: string; occurrences?: Occurrence[];
+}
+export interface Fragment { id: string; version_id: string; text: string; anchor: string; method: string; quality: string | null }
+export interface DocumentDetail extends DocumentRecord { fragments: Fragment[] }
+export interface Evidence {
+  id: string; document_id: string; document_name: string; justification: string; state: string; chunk: Fragment | null;
+}
+export interface SearchResult { document: DocumentRecord; fragment: Fragment | null; occurrences: Occurrence[] }
+export interface Job { id: string; document_name: string; status: string; errors: string[]; attempts: number; progress: number; updated: string; queue_error?: string }
+export interface Settings {
+  holidays: string[]; calendar_version: number; role: string; groups: string[];
+  storage_mode: string; drive_status: string; ai_status: string;
+}
+export interface Member { id: string; email: string; name: string; role: string }
+export interface ImportBatch {
+  id: string; kind: string; filename: string; created: string;
+  counts: { filas: number; incidencias: number; confirmado: boolean; comunicaciones_creadas?: number };
+  reused?: boolean;
+}
+export interface ImportRow { id: string; sheet: string; row: number; values: Record<string, unknown>; issues: string[]; proposed: Record<string, unknown> }
+
+export type Client = <T,>(path: string, options?: RequestInit) => Promise<T>;
+export type Downloader = (path: string, filename: string) => Promise<void>;
+
+export function client(token: string, onExpired: () => void): Client {
+  return async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
+    const response = await request(path, token, options);
+    if (response.status === 401 && token) onExpired();
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(typeof data?.detail === 'string' ? data.detail : 'No se pudo completar la operación.');
+    }
+    return response.json() as Promise<T>;
+  };
+}
+
+function request(path: string, token: string, options: RequestInit) {
+  const headers = new Headers(options.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (typeof options.body === 'string') headers.set('Content-Type', 'application/json');
+  return fetch(`/api/v1${path}`, { ...options, headers });
+}
+
+export function downloader(token: string, onExpired: () => void): Downloader {
+  return async (path, filename) => {
+    const response = await request(path, token, {});
+    if (response.status === 401) onExpired();
+    if (!response.ok) throw new Error('No fue posible descargar el archivo.');
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+}
+
+export function json(method: string, value: unknown): RequestInit {
+  return { method, body: JSON.stringify(value) };
+}

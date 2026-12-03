@@ -1,0 +1,13 @@
+fastapi==0.115.12
+uvicorn==0.34.2
+SQLAlchemy==2.0.41
+psycopg[binary]==3.2.9
+alembic==1.15.2
+pgvector==0.4.1
+celery[redis]==5.5.3
+PyJWT==2.10.1
+python-multipart==0.0.20
+PyMuPDF==1.25.5
+python-docx==1.1.2
+openpyxl==3.1.5
+httpx==0.28.1
