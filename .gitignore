@@ -1,5 +1,7 @@
 ﻿insumos/*
 !insumos/AGENTS_DOCUMENTAL.md
+!insumos/*.xlsx
+!insumos/*.docx
 .env
 .env.*
 !.env.example
