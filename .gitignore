@@ -1,4 +1,5 @@
-﻿insumos/
+﻿insumos/*
+!insumos/AGENTS_DOCUMENTAL.md
 .env
 .env.*
 !.env.example
