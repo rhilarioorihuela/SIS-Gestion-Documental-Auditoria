@@ -1,0 +1,13 @@
+﻿insumos/
+.env
+.env.*
+!.env.example
+credentials/
+secrets/
+data/
+backups/
+*.log
+__pycache__/
+.venv/
+node_modules/
+dist/
