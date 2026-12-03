@@ -1,0 +1,115 @@
+name: sigeda
+x-app: &app
+  DATABASE_URL: postgresql+psycopg://sigeda_app:${APP_DB_PASSWORD:-sigeda-dev-app}@db:5432/sigeda
+  REDIS_URL: redis://redis:6379/0
+  JWT_SECRET: ${JWT_SECRET:-sigeda-local-demo-change-this-before-sharing}
+  DEMO_MODE: ${DEMO_MODE:-true}
+  STORAGE_DIR: /storage
+  TMPDIR: /staging
+  OCR_LANGUAGE: ${OCR_LANGUAGE:-spa}
+  MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-64}
+services:
+  db:
+    image: pgvector/pgvector:pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+    environment:
+      POSTGRES_DB: sigeda
+      POSTGRES_USER: sigeda_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sigeda-dev-admin}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sigeda_admin -d sigeda"]
+      interval: 3s
+      timeout: 4s
+      retries: 25
+    networks: [data]
+  redis:
+    image: redis:7.4.5-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks: [data]
+  migrate:
+    image: sigeda-backend:0.1
+    build: ./backend
+    command: ["python", "-m", "sigeda.bootstrap"]
+    environment:
+      <<: *app
+      ADMIN_DATABASE_URL: postgresql+psycopg://sigeda_admin:${POSTGRES_PASSWORD:-sigeda-dev-admin}@db:5432/sigeda
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-sigeda-dev-app}
+    volumes:
+      - demo:/storage
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [data]
+  backend:
+    image: sigeda-backend:0.1
+    command: ["uvicorn", "sigeda.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      <<: *app
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
+      GOOGLE_DRIVE_ACCESS_TOKEN: ${GOOGLE_DRIVE_ACCESS_TOKEN:-}
+    volumes:
+      - demo:/storage
+      - staging:/staging
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks: [data, web]
+  worker:
+    image: sigeda-backend:0.1
+    command: ["celery", "-A", "sigeda.worker:celery", "worker", "--loglevel=WARNING", "--concurrency=1", "--max-memory-per-child=350000"]
+    environment: *app
+    volumes:
+      - demo:/storage
+      - staging:/staging
+    mem_limit: 768m
+    cpus: 1.5
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A sigeda.worker:celery inspect ping -d celery@$$HOSTNAME --timeout=3"]
+      interval: 15s
+      timeout: 8s
+      retries: 8
+    networks: [data]
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "--spider", "http://127.0.0.1/api/v1/health"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    networks: [web]
+networks:
+  data:
+    internal: true
+  web:
+volumes:
+  postgres:
+  redis:
+  demo:
+  staging:

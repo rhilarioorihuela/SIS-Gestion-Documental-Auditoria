@@ -1,0 +1,82 @@
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarClock, ClipboardList, FileStack, FolderOpen, Plus, Send } from 'lucide-react';
+import type { Dashboard as Metrics } from './api';
+import type { PageContext } from './pages';
+import { Badge, Empty, Heading, Remote, Table, displayDate, displayMonth, letterTitle } from './ui';
+
+const coverage = [
+  { id: 'completa', label: 'Completa', color: '#08766e' },
+  { id: 'parcial', label: 'Parcial', color: '#e9a23b' },
+  { id: 'sin_evidencia', label: 'Sin evidencia', color: '#d77472' },
+  { id: 'no_evaluable', label: 'No evaluable', color: '#5877a1' },
+  { id: 'no_aplicable_propuesta', label: 'No aplicable · propuesta', color: '#9a7ab4' },
+  { id: 'pendiente', label: 'Pendiente de evaluación', color: '#dce5e9' },
+];
+
+function Coverage({ data }: { data: Metrics }) {
+  const entries = coverage.map((category) => ({ ...category, count: data.coverage[category.id] || 0 }));
+  let angle = 0;
+  const segments = entries.filter((entry) => entry.count).map(({ color, count }) => {
+    const start = angle;
+    angle += count * 100 / data.items;
+    return `${color} ${start}% ${angle}%`;
+  });
+  return <section className="card coverage-card">
+    <header className="card-header"><div><h2>Cobertura documental</h2><p>Estado actual de los numerales</p></div><ClipboardList size={19} className="muted-icon" /></header>
+    <div className="coverage-body">
+      <div className="donut" style={{ background: segments.length ? `conic-gradient(${segments.join(', ')})` : '#e4ebee' }}>
+        <div><strong>{data.items}</strong><span>numerales</span></div>
+      </div>
+      <ul className="legend">{entries.filter(({ id, count }) => count || id !== 'no_aplicable_propuesta').map((entry) => <li key={entry.id}>
+        <span className="legend-dot" style={{ background: entry.color }} /><span>{entry.label}</span><strong>{entry.count}</strong>
+      </li>)}</ul>
+    </div>
+    <footer className="card-footer"><a href="#/matriz">Abrir matriz de seguimiento <ArrowRight size={15} /></a></footer>
+  </section>;
+}
+
+function Deadlines({ data }: { data: Metrics }) {
+  return <section className="card deadline-card">
+    <header className="card-header"><div><h2>Plazos de requerimientos</h2><p>{data.overdue} {data.overdue === 1 ? 'oficio vencido' : 'oficios vencidos'} en esta auditoría</p></div><CalendarClock size={20} className="muted-icon" /></header>
+    {data.deadlines.length ? <div className="deadline-list">{data.deadlines.slice(0, 3).map((entry) =>
+      <a key={entry.id} className="deadline-row" href={`#/requerimientos/${entry.id}`}>
+        <div className="date-tile"><strong>{entry.due?.slice(-2)}</strong><span>{displayMonth(entry.due)}</span></div>
+        <div className="deadline-title"><strong>{entry.letter.number}</strong><span>{entry.letter.subject}</span></div>
+        <Badge value={entry.deadline} />
+      </a>
+    )}</div> : <Empty title="Sin vencimientos registrados" text="Los plazos aparecen al registrar el cargo." />}
+    <footer className="card-footer"><a href="#/requerimientos">Ver requerimientos <ArrowRight size={15} /></a></footer>
+  </section>;
+}
+
+export function DashboardPage({ api, base }: PageContext) {
+  return <>
+    <Heading title="Panel de control" subtitle="Seguimiento de correspondencia, plazos y evidencia de la auditoría activa."
+      actions={<a className="button primary" href="#/requerimientos/nuevo"><Plus size={18} /> Nuevo requerimiento</a>} />
+    <Remote<Metrics> api={api} path={`${base}/dashboard`}>{(data) => <>
+      <div className="metrics-grid">
+        {[
+          { label: 'Oficios emitidos', value: data.issued, note: `${data.requests} requerimientos registrados`, icon: Send, tone: 'teal', link: 'emitida' },
+          { label: 'Respuestas recibidas', value: data.received, note: 'Comunicaciones de la entidad', icon: ArrowDownLeft, tone: 'blue', link: 'recibida' },
+          { label: 'Puntos solicitados', value: data.items, note: 'Numerales y subnumerales', icon: ClipboardList, tone: 'amber', link: 'matriz' },
+          { label: 'Documentos registrados', value: data.documents, note: `${data.indexed} procesados`, icon: FileStack, tone: 'violet', link: 'repositorio' },
+        ].map(({ label, value, note, icon: Icon, tone, link }) => <a href={`#/${link}`} className="card metric" key={label}>
+          <div className="metric-head"><span className={`metric-icon ${tone}`}><Icon size={19} /></span><ArrowUpRight size={16} className="metric-arrow" /></div>
+          <span className="metric-label">{label}</span><strong>{value}</strong><span className="metric-note">{note}</span>
+        </a>)}
+      </div>
+      <div className="dashboard-grid"><Coverage data={data} /><Deadlines data={data} /></div>
+      <section className="card recent-card">
+        <header className="card-header"><div><h2>Correspondencia reciente</h2><p>Últimas comunicaciones registradas</p></div>
+          <a className="button secondary compact" href="#/recibida">Ver correspondencia <ArrowRight size={15} /></a></header>
+        <Table headings={['Documento', 'Asunto', 'Emisión', 'Dirección']} pageSize={5}
+          rows={data.recent.map((letter) => [
+            <a href={`#/${letter.direction}`} className="table-title">{letterTitle(letter)}</a>,
+            letter.subject, displayDate(letter.issued), <Badge value={letter.direction} />,
+          ])} />
+      </section>
+      <a href="#/procesamientos" className="processing-summary"><FolderOpen size={18} />
+        <span><strong>Procesamientos</strong> · {data.pending_jobs} pendientes · {data.exceptions} con observaciones</span><ArrowRight size={16} />
+      </a>
+    </>}</Remote>
+  </>;
+}
