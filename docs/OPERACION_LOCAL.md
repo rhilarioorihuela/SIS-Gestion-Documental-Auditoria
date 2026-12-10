@@ -80,3 +80,8 @@ docker compose -f compose.yaml -f compose.lan.yaml up -d --build --wait
 - Salud: `curl -k https://<host>/api/v1/health` devuelve `auth_mode`, `demo` y `version`.
 - Registros: `docker compose logs --since 1h backend worker`. Cada solicitud lleva un `X-Request-ID` y los registros no incluyen cuerpos, contraseñas ni tokens.
 - Procesamientos detenidos (por ejemplo, después de reiniciar Redis): en **Procesamientos** use *Reintentar*. El trabajo y su avance se conservan en PostgreSQL.
+
+## Datos de demostración y pruebas automáticas
+
+- Con `DEMO_MODE=true`, una base nueva se carga con **una sola auditoría de desempeño** (`ADE-<año>-1`, en Ejecución) y tres personas: `jefe@`, `integrante@` y `supervisor@sigeda.demo` (contraseña `SigedaDemo2026!`). Incluye entregables de Planeamiento y Planificación, 4 oficios C1, 3 respuestas C2 con anexos y la matriz con cobertura.
+- Las pruebas automáticas crean auditorías y personas en cada ejecución. **No las ejecute contra la base de trabajo**: use la base `sigeda_test`, una API aparte en el puerto 8001 y su propia carpeta de archivos (en el entorno de desarrollo, `env-test.ps1` define `ADMIN_DATABASE_URL`, `DATABASE_URL`, `STORAGE_DIR`, `SIGEDA_TEST_URL` y `SIGEDA_SKIP_OCR`).

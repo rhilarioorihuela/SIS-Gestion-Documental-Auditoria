@@ -82,8 +82,8 @@ function Login({ onLogin, health }: { onLogin: (token: string, user: User) => vo
             onClick={(event) => { event.preventDefault(); setReveal(!reveal); }}>{reveal ? <EyeOff size={18} /> : <Eye size={18} />}</button></span></Field>
       </Form>
       {demo && <div className="demo-accounts"><strong>Cuentas de prueba</strong>
-        <button onClick={() => selectDemo('jefe@sigeda.demo')}><span>Jefa de comisión <small>Auditoría piloto</small></span><ArrowRight size={16} /></button>
-        <button onClick={() => selectDemo('integrante@sigeda.demo')}><span>Integrante <small>Segunda auditoría sintética</small></span><ArrowRight size={16} /></button>
+        <button onClick={() => selectDemo('jefe@sigeda.demo')}><span>Jefa de comisión <small>Auditoría de demostración</small></span><ArrowRight size={16} /></button>
+        <button onClick={() => selectDemo('integrante@sigeda.demo')}><span>Integrante <small>Auditoría de demostración</small></span><ArrowRight size={16} /></button>
         <button onClick={() => selectDemo('supervisor@sigeda.demo')}><span>Supervisora <small>Solo consulta</small></span><ArrowRight size={16} /></button>
       </div>}
       <p className="login-help"><strong>¿Olvidó su contraseña?</strong> Solicite el restablecimiento a la administración del sistema.</p>
