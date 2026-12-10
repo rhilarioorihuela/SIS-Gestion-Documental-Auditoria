@@ -1,5 +1,14 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 10 de diciembre de 2026
+
+| Comprobación | Resultado |
+| --- | --- |
+| Migraciones `0005` y `0006` | Aplicadas sobre la base existente. El relleno asignó partes y correlativos a la auditoría de ensayo (Parte 1: 9 emitidos y 15 recibidos; Parte 2: 13 y 16) sin conflictos. |
+| Suite completa (API :8000 y proxy web :3000) | **14 aprobadas**, incluidas `test_lifecycle` (comisión, etapas, permisos) y `test_paper_codes` (C1.1.n, reutilización del código anulado, respuesta tardía en C2.1, archivos C1.1.2.m, 403 del supervisor, resumen de supervisión y contenido del ZIP del expediente). |
+| Ensayo con los Excel institucionales | Índice: 176 paquetes, 857 documentos, 155 requerimientos, 840 relaciones, 24 procesamientos y 53 comunicaciones en 3,7 s. Expediente ZIP en 4,0 s (sin originales cargados aún, solo índice y guía). |
+| Frontend | `npm run build` sin errores (295 kB, 86 kB gzip). |
+
 ## Versión 0.2.0 — 10 de diciembre de 2026
 
 Equipo Windows 11 sin Docker. PostgreSQL 16.2 portable con pgvector, sin `pg_trgm`. La migración lo detecta y omite los índices de trigramas. Uvicorn local con Celery en modo *eager* y Node 22.16.

@@ -103,10 +103,13 @@ class LetterInput(Input):
     issued: date | None = None
     entity: Short
     subject: Annotated[str, Field(min_length=1, max_length=350)]
-    paper_code: Code | None = None
     unit: Short | None = None
     reference: Short | None = None
     comment: str = Field(default="", max_length=12000)
+
+
+class AnnulInput(Input):
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
 
 
 class DeadlineInput(Input):

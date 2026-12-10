@@ -52,10 +52,10 @@ function Deadlines({ data }: { data: Metrics }) {
   </section>;
 }
 
-export function DashboardPage({ api, base }: PageContext) {
+export function DashboardPage({ api, base, audit }: PageContext) {
   return <>
     <Heading title="Panel de control" subtitle="Seguimiento de correspondencia, plazos y evidencia de la auditoría activa."
-      actions={<a className="button primary" href="#/requerimientos/nuevo"><Plus size={18} /> Nuevo requerimiento</a>} />
+      actions={audit?.role !== 'supervisor' && <a className="button primary" href="#/requerimientos/nuevo"><Plus size={18} /> Nuevo requerimiento</a>} />
     <Remote<Metrics> api={api} path={`${base}/dashboard`}>{(data) => <>
       <div className="metrics-grid">
         {[

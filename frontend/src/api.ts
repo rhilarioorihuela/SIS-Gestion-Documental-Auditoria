@@ -20,12 +20,21 @@ export interface StageView {
   status: 'completada' | 'en_curso' | 'pendiente';
 }
 export interface CommissionEntry { part: 1 | 2; user_id: string; role: Exclude<Role, 'admin'>; name: string; cgr_code: string | null }
-export interface Overview { audit: Audit; stages: StageView[]; commission: CommissionEntry[] }
+export interface Overview { audit: Audit; stages: StageView[]; commission: CommissionEntry[]; summary?: SupervisionSummary }
 export interface CommissionInput { supervisor_id: string; chief_id: string; member_ids: string[] }
 export interface Receipt { id: string; received: string | null; channel: string; sgd_codes: string[]; completeness: string; late?: boolean | null }
 export interface Letter {
   id: string; direction: string; kind: string; number: string | null; issued: string | null;
   entity: string; subject: string; paper_code: string | null; comment: string; unit?: string | null; reference?: string | null; receipts?: Receipt[];
+  part?: 1 | 2 | null; seq?: number | null; legacy_paper_code?: string | null; annulled?: boolean; annulled_code?: string | null;
+  annulled_reason?: string | null; files?: LetterFile[];
+}
+export interface LetterFile { id: string; document_id: string; paper_code: string | null; name: string }
+export interface SupervisionSummary {
+  parts: Record<'1' | '2', { emitida: number; recibida: number; anulada: number }>;
+  request_counts: { sin_respuesta: number; parcial: number; completa: number; vencidos: number };
+  requests: { id: string; paper_code: string | null; number: string | null; subject: string | null; part: number | null;
+    due: string | null; deadline: string; response: 'sin_respuesta' | 'parcial' | 'completa'; overdue: boolean }[];
 }
 export interface Notification { effective: string; channel: string; reference: string; document_id: string | null }
 export interface Extension { id: string; reference: string; decision: string; effective: string | null; granted_due: string | null }

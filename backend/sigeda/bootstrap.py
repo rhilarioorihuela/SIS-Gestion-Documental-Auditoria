@@ -7,7 +7,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, func, select, text, update
 from sqlalchemy.orm import Session
 
-from . import models as m
+from . import models as m, papers
 from .config import ADMIN_DATABASE_URL, DEMO_MODE
 from .security import Scope, password_hash
 from .storage import register_document
@@ -108,12 +108,14 @@ def seed(db):
         issued = baseline - timedelta(days=[14, 10, 5, 2][index - 1])
         notified = issued + timedelta(days=1)
         letter = ctx.add(m.Correspondence, direction="emitida", kind="Oficio", number=f"{index:03d}-2026-SIGEDA",
-                         issued=issued, entity=pilot.entity, subject=subject, paper_code=f"C1-{index:02d}")
+                         issued=issued, entity=pilot.entity, subject=subject)
+        papers.assign(ctx, letter, 1, index)
         request = ctx.add(m.Request, letter_id=letter.id, business_days=5,
                           original_due=business_due(notified, 5, []), calendar_version=1)
         ctx.add(m.Notification, request_id=request.id, effective=notified, channel="Mesa de partes", reference=f"CARGO-DEMO-{index:02d}")
         response = ctx.add(m.Correspondence, direction="recibida", kind="Oficio", number=f"{index + 30:03d}-2026-GRD",
                            issued=issued + timedelta(days=2), subject=f"Remisión de información sobre {subject.lower()}", entity=pilot.entity)
+        papers.assign(ctx, response, 1, index)
         receipt = ctx.add(m.Receipt, letter_id=response.id, received=issued + timedelta(days=2), channel="SGD virtual",
                           sgd_codes=[f"SGD-DEMO-{index:04d}"])
         ctx.add(m.CorrespondenceLink, source_id=response.id, target_id=letter.id)
@@ -139,8 +141,9 @@ def seed(db):
                 citations = [{"document_id": document.id, "chunk_id": chunk.id}]
             ctx.add(m.Assessment, item_id=item.id, number=1, coverage=coverage, author_id=chief.id,
                     citations=citations, missing="Queda pendiente el anexo del periodo anterior." if coverage == "parcial" else "")
-    other.add(m.Correspondence, direction="emitida", kind="Memorando", number="MEM-DEMO-002",
-              issued=baseline, entity=secondary.entity, subject="Coordinación inicial de la auditoría sintética")
+    memo = other.add(m.Correspondence, direction="emitida", kind="Memorando", number="MEM-DEMO-002",
+                     issued=baseline, entity=secondary.entity, subject="Coordinación inicial de la auditoría sintética")
+    papers.assign(other, memo, 1)
 
 
 if __name__ == "__main__":

@@ -305,3 +305,12 @@ select { max-width: 100%; }
 .step-en_curso .timeline-icon { color: #355b99; }
 .stage-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 a.audit-stage { color: inherit; text-decoration: none; }
+
+/* Códigos C y supervisión */
+.mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .92em; }
+.danger-text { color: #b42318; font-weight: 600; }
+.check-field { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; padding: 0 18px 14px; }
+.summary-cell { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid #dbe5e8; border-radius: 8px; background: #f8fbfb; }
+.summary-cell span { color: #5b7079; font-size: .86em; }
+.summary-cell strong { font-size: 1.25em; }

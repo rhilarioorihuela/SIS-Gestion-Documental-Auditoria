@@ -3,6 +3,7 @@ from io import BytesIO
 import os
 import shutil
 import time
+import zipfile
 from uuid import uuid4
 
 import httpx
@@ -109,21 +110,22 @@ def test_imports(context):
             assert counts["comunicaciones_creadas"] == 4 and counts["vinculos_creados"] == 2
             assert counts["requerimientos_creados"] == 2
             letters = user.call("GET", f"{base}/correspondence?direction=recibida")
-            receipt = next(letter["receipts"][0] for letter in letters if letter["paper_code"] == "C2-SINT-01")
+            receipt = next(letter["receipts"][0] for letter in letters if letter["paper_code"] == "C2.1.1")
             assert receipt["received"] == "2026-10-15" and receipt["sgd_codes"] == ["SGD-REVISADO-2026"]
             dues = {r["letter"]["paper_code"]: r["due"] for r in user.call("GET", f"{base}/requests")}
-            assert dues == {"C1-SINT-15": "2026-10-16", "C1-SINT-16": None}
+            assert dues == {"C1.1.1": "2026-10-16", "C1.1.2": None}
         else:
             assert counts["oficios_conciliados"] == 1 and counts["numerales"] == 2
             assert counts["documentos"] == 3 and counts["documentos_bytes_compartidos"] == 1
             assert counts["relaciones"] == 2 and counts["relaciones_pendientes_clasificacion"] == 1
             requests = user.call("GET", f"{base}/requests")
-            assert [r["legacy_code"] for r in requests if r["letter"]["paper_code"] == "C1-SINT-15"] == ["REQ-DEMO-001"]
+            assert [r["legacy_code"] for r in requests if r["letter"]["paper_code"] == "C1.1.1"] == ["REQ-DEMO-001"]
             matrix = user.call("GET", f"{base}/matrix")
             imported = {row["numeral"]: row for row in matrix if row["request_code"] == "REQ-DEMO-001"}
             assert imported["P01"]["imported_count"] == 1 and imported["P02"]["legacy_status"] == "SIN-RESPUESTA"
             book = load_workbook(BytesIO(user.call("GET", f"{base}/exports/indice", raw=True)), read_only=True)
-            assert book.sheetnames == ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS"]
+            assert book.sheetnames == ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS",
+                                       "CORRESPONDENCIA", "LEEME"]
     # Una versión modificada del índice solo incorpora códigos nuevos.
     changed = files / "indice-v2.xlsx"
     book = load_workbook(files / "indice-sintetico.xlsx")
@@ -317,3 +319,65 @@ def test_lifecycle(context):
     chief.call("POST", f"{base}/correspondence", 201, json={
         "kind": "Oficio", "entity": "Entidad ficticia", "subject": "Absolución de consulta posterior al informe",
     })
+
+
+def test_paper_codes(context):
+    chief, _, _, _ = context
+    audit = chief.call("POST", "/audits", 201, json={
+        "name": "Códigos C", "entity": "Entidad ficticia", "period": "2025", "commission": commission(chief),
+    })
+    base = f"/audits/{audit['id']}"
+    letter = {"kind": "Oficio", "entity": "Entidad ficticia", "subject": "Solicitud de información"}
+
+    def emitted(number):
+        return chief.call("POST", f"{base}/correspondence", 201, json={**letter, "number": number})
+
+    first, second = emitted("001-2026-EP"), emitted("002-2026-EP")
+    assert (first["paper_code"], second["paper_code"]) == ("C1.1.1", "C1.1.2")
+    # Un registro anulado libera su código y el siguiente documento lo ocupa.
+    chief.call("POST", f"{base}/correspondence/{first['id']}/annul", 422, json={"reason": "x"})
+    annulled = chief.call("POST", f"{base}/correspondence/{first['id']}/annul", json={"reason": "Registrado por error"})
+    assert annulled["paper_code"] is None and annulled["annulled_code"] == "C1.1.1"
+    assert emitted("003-2026-EP")["paper_code"] == "C1.1.1"
+    assert emitted("004-2026-EP")["paper_code"] == "C1.1.3"
+    request = chief.call("POST", f"{base}/requests", 201, json={"letter": {**letter, "number": "005-2026-EP"}, "business_days": 5})
+    assert request["letter"]["paper_code"] == "C1.1.4"
+    # Archivos de la comunicación: cuarto nivel.
+    for expected in ("C1.1.2.1", "C1.1.2.2"):
+        upload = chief.call("POST", f"{base}/documents", 201, data={"group": "02_REQUERIMIENTOS_INFORMACION", "letter_id": second["id"]},
+                            files={"file": (f"{expected}.txt", f"cargo {expected} {uuid4()}".encode(), "text/plain")})
+        occurrence = next(entry for entry in chief.call("GET", f"{base}/documents/{upload['document']['id']}")["occurrences"])
+        assert occurrence["paper_code"] == expected
+    listed = chief.call("GET", f"{base}/correspondence?direction=emitida&order=codigo")
+    assert [entry["paper_code"] for entry in listed] == ["C1.1.1", "C1.1.2", "C1.1.3", "C1.1.4"]
+    assert [entry["paper_code"] for entry in listed[1]["files"]] == ["C1.1.2.1", "C1.1.2.2"]
+    assert [entry["annulled_code"] for entry in chief.call("GET", f"{base}/correspondence?annulled=true")] == ["C1.1.1"]
+    # Pasar a la Parte 2: lo emitido es C1.2.n y la respuesta tardía a un oficio de la Parte 1 sigue en C2.1.n.
+    chief.call("POST", f"{base}/stage/start")
+    chief.call("POST", f"{base}/stage/close", json={"number": "EP-9", "approved_on": "2026-04-01", "commission": commission(chief)})
+    assert emitted("001-2026-ADE")["paper_code"] == "C1.2.1"
+    late = chief.call("POST", f"{base}/responses", 201, json={
+        "letter": {**letter, "subject": "Respuesta tardía"}, "receipt": {"channel": "Mesa de partes"}, "request_ids": [request["id"]],
+    })
+    fresh = chief.call("POST", f"{base}/responses", 201, json={
+        "letter": {**letter, "subject": "Información espontánea"}, "receipt": {"channel": "Correo electrónico"},
+    })
+    assert (late["letter"]["paper_code"], fresh["letter"]["paper_code"]) == ("C2.1.1", "C2.2.1")
+    API(chief.client, "supervisor@sigeda.demo").call("POST", f"{base}/correspondence/{second['id']}/annul", 403,
+                                                     json={"reason": "Prueba de permisos"})
+    summary = API(chief.client, "supervisor@sigeda.demo").call("GET", f"{base}/overview")["summary"]
+    assert summary["parts"]["1"] == {"emitida": 4, "recibida": 1, "anulada": 1}
+    assert summary["parts"]["2"] == {"emitida": 1, "recibida": 1, "anulada": 0}
+    assert [(entry["paper_code"], entry["response"]) for entry in summary["requests"]] == [("C1.1.4", "parcial")]
+    # Expediente organizado por código C con su índice para consulta asistida.
+    archive = zipfile.ZipFile(BytesIO(chief.call("GET", f"{base}/exports/expediente", raw=True)))
+    names = archive.namelist()
+    folder = "C1_EMITIDOS/PARTE_1_ESTUDIO_PREVIO/C1.1.2 - Oficio 002-2026-EP"
+    assert {"INDICE_DOCUMENTAL.xlsx", "LEEME.txt", f"{folder}/C1.1.2.1 - C1.1.2.1.txt", f"{folder}/C1.1.2.2 - C1.1.2.2.txt"} <= set(names)
+    index = load_workbook(BytesIO(archive.read("INDICE_DOCUMENTAL.xlsx")), read_only=True)
+    rows = list(index["DOCUMENTOS"].iter_rows(min_row=2, values_only=True))
+    assert any(row[0] == "C1.1.2.1" and row[14] == f"{folder}/C1.1.2.1 - C1.1.2.1.txt" for row in rows)
+    codes = [row[0] for row in index["CORRESPONDENCIA"].iter_rows(min_row=2, values_only=True)]
+    assert codes == ["C1.1.1", "C1.1.2", "C1.1.3", "C1.1.4", "C1.2.1", "C2.1.1", "C2.2.1"]
+    requests = list(index["REQUERIMIENTOS"].iter_rows(min_row=2, values_only=True))
+    assert [(row[0], row[1]) for row in requests] == [("REQ-C1.1.4", "C1.1.4")]

@@ -90,12 +90,12 @@ def correspondence_book(destination):
                   "Código", "Documento", "Emisión", "Asunto", "Comentario", "Medio"])
     # Formato observado en la matriz real: fechas dd.mm.aaaa como texto, filas combinadas por oficio,
     # medio de recepción en texto libre y años mal digitados que deben reportarse sin corregirse.
-    sheet.append([None, "015-2026-DEMO", "C1-SINT-15", "09.10.2026", "Entidad ficticia", "Requerimiento de información sintética",
-                  "Comentario original", "09.10.2026", "C2-SINT-01", "DOC-012", "13.10.2026", "Remite respuesta parcial",
+    sheet.append([None, "015-2026-DEMO", "C1.1", "09.10.2026", "Entidad ficticia", "Requerimiento de información sintética",
+                  "Comentario original", "09.10.2026", "C2.1.1", "DOC-012", "13.10.2026", "Remite respuesta parcial",
                   "Recibido el 14/10/2026 SGD-DEMO-2026", "SGD virtual"])
-    sheet.append([None, None, None, None, None, None, None, None, "C2-SINT-02", "Oficio N° 020-2026-DEMO",
+    sheet.append([None, None, None, None, None, None, None, None, "C2.1.2", "Oficio N° 020-2026-DEMO",
                   "14.10.2026", "Remite información complementaria", None, "correo del 15.10.2026"])
-    sheet.append([None, "016-2026-DEMO", "C1-SINT-16", "05.10.2027", "Entidad ficticia", "Reiterativo de atención",
+    sheet.append([None, "016-2026-DEMO", "C1.2", "05.10.2027", "Entidad ficticia", "Reiterativo de atención",
                   "Año de emisión mal digitado en la fuente", "05.10.2026", None, None, None, None, None, None])
     sheet.merge_cells("B4:B5")
     sheet.merge_cells("C4:C5")

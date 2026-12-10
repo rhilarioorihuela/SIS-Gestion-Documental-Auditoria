@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarPlus, Download, FileUp, ListPlus, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Ban, CalendarPlus, Download, FileUp, ListPlus, Plus, Search } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import type {
   Assessment, DocumentDetail, DocumentRecord, Evidence, Item, Letter, MatrixRow, Receipt, RequestRecord,
@@ -7,7 +7,7 @@ import { json } from './api';
 import type { PageContext } from './pages';
 import { UploadDialog, DownloadButton } from './repository';
 import {
-  Badge, Channel, Empty, Field, Form, Heading, LetterFields, Modal, Remote, Table,
+  Badge, Channel, Empty, Field, Form, Heading, LetterFields, Message, Modal, Remote, Table,
   displayDate, letterData, letterTitle, list, nullable, value,
 } from './ui';
 
@@ -30,32 +30,62 @@ function receiptData(form: FormData) {
 export function CorrespondencePage(props: PageContext & { direction: 'emitida' | 'recibida' }) {
   const { api, base, direction, download } = props;
   const [query, setQuery] = useState('');
+  const [part, setPart] = useState('');
+  const [annulled, setAnnulled] = useState(false);
   const [newLetter, setNewLetter] = useState(false);
   const [receive, setReceive] = useState<Letter>();
   const [requestFrom, setRequestFrom] = useState<Letter>();
+  const [annul, setAnnul] = useState<Letter>();
+  const [error, setError] = useState('');
   const [attach, setAttach] = useState<{ letter: Letter; receipt?: Receipt }>();
-  const dismiss = useCallback(() => { setNewLetter(false); setReceive(undefined); setAttach(undefined); setRequestFrom(undefined); }, []);
+  const dismiss = useCallback(() => { setNewLetter(false); setReceive(undefined); setAttach(undefined); setRequestFrom(undefined); setAnnul(undefined); }, []);
   const incoming = direction === 'recibida';
-  return <Remote<Letter[]> api={api} path={`${base}/correspondence?direction=${direction}`}>{(data, refresh) => <>
-    <Heading title={incoming ? 'Correspondencia recibida' : 'Correspondencia emitida'}
-      subtitle={incoming ? 'Respuestas y eventos de recepción de la entidad.' : 'Oficios y comunicaciones registrados por la comisión.'}
+  const readOnly = props.audit?.role === 'supervisor';
+  return <Remote<Letter[]> api={api} path={`${base}/correspondence?direction=${direction}&order=codigo&annulled=${annulled}`}>{(data, refresh) => <>
+    <Heading title={incoming ? 'Correspondencia recibida (C2)' : 'Correspondencia emitida (C1)'}
+      subtitle={incoming ? 'Documentos de la entidad con su código C2.parte.n y sus anexos C2.parte.n.m.'
+        : 'Oficios y documentos de la comisión con su código C1.parte.n y sus cargos o archivos C1.parte.n.m.'}
       actions={<><DownloadButton download={download} path={`${base}/exports/correspondencia`} filename="correspondencia.xlsx" label="Exportar XLSX" />
-        <button className="button primary" onClick={() => setNewLetter(true)}><Plus size={17} />{incoming ? 'Registrar respuesta' : 'Nueva comunicación'}</button></>} />
-    <section className="card"><div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Buscar por documento, asunto o SGD" /></div>
-      <Table headings={incoming ? ['Documento', 'Asunto', 'Emisión', 'Recepciones', 'Acciones'] : ['Documento', 'Asunto', 'Emisión', 'Papel de trabajo', 'Acciones']}
-        rows={data.filter((entry) => JSON.stringify([entry.number, entry.subject, entry.paper_code, entry.receipts]).toLowerCase().includes(query.toLowerCase()))
-          .map((entry) => [<strong>{letterTitle(entry)}</strong>, entry.subject, displayDate(entry.issued),
-            incoming ? <div className="stack-sm">{entry.receipts?.length ? entry.receipts.map((receipt) => <span key={receipt.id}>
+        {!readOnly && <button className="button primary" onClick={() => setNewLetter(true)}><Plus size={17} />{incoming ? 'Registrar documento recibido' : 'Nuevo documento emitido'}</button>}</>} />
+    {error && <Message value={error} />}
+    <section className="card"><div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Buscar por código, documento, asunto o SGD" />
+      <select aria-label="Parte" value={part} onChange={(event) => setPart(event.target.value)}><option value="">Ambas partes</option>
+        <option value="1">Parte 1 · Estudio Previo</option><option value="2">Parte 2 · Auditoría</option></select>
+      <label className="check-field"><input type="checkbox" checked={annulled} onChange={(event) => setAnnulled(event.target.checked)} /> Ver anulados</label></div>
+      <Table headings={['Código', 'Documento', 'Asunto', 'Emisión', ...(incoming ? ['Recepciones'] : []), 'Archivos', 'Acciones']}
+        rows={data.filter((entry) => (!part || String(entry.part) === part)
+          && JSON.stringify([entry.paper_code, entry.annulled_code, entry.number, entry.subject, entry.receipts]).toLowerCase().includes(query.toLowerCase()))
+          .map((entry) => [
+            entry.annulled ? <div className="stack-sm"><s>{entry.annulled_code}</s><Badge value="anulada" /><span className="muted">{entry.annulled_reason}</span></div>
+              : <strong className="mono">{entry.paper_code || '—'}</strong>,
+            <div className="stack-sm"><strong>{letterTitle(entry)}</strong>{entry.legacy_paper_code && entry.legacy_paper_code !== entry.paper_code
+              && <span className="muted">Código original: {entry.legacy_paper_code}</span>}</div>,
+            entry.subject, displayDate(entry.issued),
+            ...(incoming ? [<div className="stack-sm">{entry.receipts?.length ? entry.receipts.map((receipt) => <span key={receipt.id}>
               {displayDate(receipt.received)} · {receipt.channel || 'Medio no informado'}{receipt.sgd_codes.length > 0 && ` · ${receipt.sgd_codes.join(', ')}`}
-              <button className="link-button small-link" onClick={() => setAttach({ letter: entry, receipt })}>Adjuntar a esta recepción</button>
-            </span>) : '—'}</div> : entry.paper_code || '—',
-            <div className="actions">
+              {!readOnly && !entry.annulled && <button className="link-button small-link" onClick={() => setAttach({ letter: entry, receipt })}>Adjuntar a esta recepción</button>}
+            </span>) : '—'}</div>] : []),
+            <div className="stack-sm">{entry.files?.length ? entry.files.map((file) => <span key={file.id}>
+              <a href={`#/repositorio/${file.document_id}`}><span className="mono">{file.paper_code}</span> · {file.name}</a>
+              {!readOnly && <button className="link-button small-link" onClick={async () => {
+                if (!confirm(`¿Retirar ${file.paper_code}? Su código quedará libre para el siguiente archivo.`)) return;
+                setError('');
+                try { await api(`${base}/occurrences/${file.id}/annul`, { method: 'POST' }); refresh(); } catch (reason) { setError((reason as Error).message); }
+              }}>Retirar</button>}</span>) : <span className="muted">Sin archivos</span>}</div>,
+            readOnly || entry.annulled ? '—' : <div className="actions">
               {!incoming && <button className="icon-button" aria-label="Registrar requerimiento de este oficio" title="Registrar requerimiento de este oficio" onClick={() => setRequestFrom(entry)}><ListPlus size={17} /></button>}
-              {!incoming && <button className="icon-button" aria-label="Adjuntar documento" title="Adjuntar documento" onClick={() => setAttach({ letter: entry })}><FileUp size={17} /></button>}
+              <button className="icon-button" aria-label={incoming ? 'Adjuntar anexo' : 'Adjuntar cargo o archivo'} title={incoming ? 'Adjuntar anexo' : 'Adjuntar cargo o archivo'} onClick={() => setAttach({ letter: entry })}><FileUp size={17} /></button>
               {incoming && <button className="icon-button" aria-label="Agregar otra recepción" title="Agregar otra recepción" onClick={() => setReceive(entry)}><CalendarPlus size={17} /></button>}
+              <button className="icon-button" aria-label="Anular registro" title="Anular registro (libera el código)" onClick={() => setAnnul(entry)}><Ban size={17} /></button>
             </div>,
           ])} />
     </section>
+    {annul && <Modal title={`Anular ${annul.paper_code}`} close={dismiss}><Form close={dismiss} label="Anular registro" onSave={async (form) => {
+      await api(`${base}/correspondence/${annul.id}/annul`, json('POST', { reason: value(form, 'reason') })); dismiss(); refresh();
+    }}>
+      <Message kind="info" value={`El registro se conserva como anulado y el código ${annul.paper_code} queda libre: lo tomará el siguiente documento ${incoming ? 'recibido' : 'emitido'} de la misma parte.`} />
+      <Field label="Motivo de la anulación"><textarea name="reason" required minLength={5} maxLength={1000} rows={3} /></Field>
+    </Form></Modal>}
     {newLetter && <Modal title={incoming ? 'Registrar respuesta' : 'Nueva comunicación emitida'} close={dismiss}>
       {incoming ? <Remote<RequestRecord[]> api={api} path={`${base}/requests`}>{(requests) => <Form close={dismiss} onSave={async (form) => {
         await api(`${base}/responses`, json('POST', { letter: letterData(form), receipt: receiptData(form), request_ids: form.getAll('request_ids') }));
@@ -94,7 +124,7 @@ export function RequestsPage(props: PageContext) {
     {(record, refresh) => <RequestDetail {...props} record={record} refresh={refresh} />}
   </Remote>;
   return <><Heading title="Requerimientos de información" subtitle="Oficios de solicitud, numerales, cargos y plazos."
-    actions={<a className="button primary" href="#/requerimientos/nuevo"><Plus size={17} />Nuevo requerimiento</a>} />
+    actions={props.audit?.role !== 'supervisor' && <a className="button primary" href="#/requerimientos/nuevo"><Plus size={17} />Nuevo requerimiento</a>} />
     <Remote<RequestRecord[]> api={api} path={`${base}/requests`}>{(data) => <section className="card">
       <div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Buscar oficio o asunto" /></div>
       <Table headings={['Oficio', 'Asunto', 'Notificación', 'Vencimiento vigente', 'Estado del plazo']} rows={data
@@ -124,7 +154,7 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
   const saved = () => { close(); refresh(); };
   return <>
     <a className="back-link" href="#/requerimientos"><ArrowLeft size={15} />Requerimientos</a>
-    <Heading title={letterTitle(record.letter)} subtitle={record.letter.subject} actions={<>
+    <Heading title={`${record.letter.paper_code ? `${record.letter.paper_code} · ` : ''}${letterTitle(record.letter)}`} subtitle={record.letter.subject} actions={props.audit?.role !== 'supervisor' && <>
       <button className="button secondary" onClick={() => setMode('attach')}><FileUp size={17} />Adjuntar oficio o cargo</button>
       <button className="button primary" onClick={() => setMode('item')}><ListPlus size={18} />Agregar numeral</button></>} />
     <div className="detail-grid">

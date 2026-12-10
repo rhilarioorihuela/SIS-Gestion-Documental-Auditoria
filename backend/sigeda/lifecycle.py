@@ -126,7 +126,50 @@ def overview(ctx: Viewer):
                "deliverable": m.DELIVERABLES.get(stage), "milestone": milestones.get(stage),
                "status": "completada" if m.STAGES.index(stage) < m.STAGES.index(audit.stage)
                else "en_curso" if stage == audit.stage else "pendiente"} for stage in m.STAGES]
-    return {"audit": audit_view(audit, ctx.role), "stages": stages, "commission": commission_view(ctx)}
+    view = {"audit": audit_view(audit, ctx.role), "stages": stages, "commission": commission_view(ctx)}
+    if ctx.role != "admin":
+        view["summary"] = correspondence_summary(ctx)
+    return view
+
+
+def correspondence_summary(ctx):
+    """Estado de la correspondencia para la supervisión: totales por parte y requerimientos por atender."""
+    from sqlalchemy import func
+
+    from .workflow import request_views
+
+    totals = {part: {"emitida": 0, "recibida": 0, "anulada": 0} for part in (1, 2)}
+    for direction, part, annulled, count in ctx.db.execute(
+        select(m.Correspondence.direction, m.Correspondence.part, m.Correspondence.annulled, func.count())
+        .where(m.Correspondence.audit_id == ctx.audit_id).group_by(m.Correspondence.direction, m.Correspondence.part,
+                                                                    m.Correspondence.annulled)):
+        bucket = totals[part or 1]
+        bucket["anulada" if annulled else direction] += count
+    requests_ = request_views(ctx, ctx.db.scalars(
+        ctx.query(m.Request).join(m.Correspondence, (m.Correspondence.audit_id == m.Request.audit_id)
+                                  & (m.Correspondence.id == m.Request.letter_id))
+        .where(m.Correspondence.annulled.is_(False))))
+    letters = [request["letter_id"] for request in requests_]
+    answers = {}
+    for target, completeness in ctx.db.execute(
+        select(m.CorrespondenceLink.target_id, m.Receipt.completeness)
+        .join(m.Correspondence, (m.Correspondence.audit_id == m.CorrespondenceLink.audit_id)
+              & (m.Correspondence.id == m.CorrespondenceLink.source_id))
+        .outerjoin(m.Receipt, (m.Receipt.audit_id == m.Correspondence.audit_id) & (m.Receipt.letter_id == m.Correspondence.id))
+        .where(m.CorrespondenceLink.audit_id == ctx.audit_id, m.CorrespondenceLink.target_id.in_(letters),
+               m.Correspondence.annulled.is_(False))):
+        answers[target] = "completa" if completeness == "completa" or answers.get(target) == "completa" else "parcial"
+    pending = []
+    for request in requests_:
+        response = answers.get(request["letter_id"], "sin_respuesta")
+        letter = request["letter"] or {}
+        pending.append({"id": request["id"], "paper_code": letter.get("paper_code"), "number": letter.get("number"),
+                        "subject": letter.get("subject"), "part": letter.get("part"), "due": request["due"],
+                        "deadline": request["deadline"], "response": response,
+                        "overdue": request["deadline"] == "vencido" and response != "completa"})
+    pending.sort(key=lambda entry: (entry["response"] == "completa", not entry["overdue"], entry["paper_code"] or ""))
+    counts = {state: sum(entry["response"] == state for entry in pending) for state in ("sin_respuesta", "parcial", "completa")}
+    return {"parts": totals, "requests": pending, "request_counts": {**counts, "vencidos": sum(e["overdue"] for e in pending)}}
 
 
 @audits.put("")

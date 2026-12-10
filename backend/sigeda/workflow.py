@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select, update
 
-from . import models as m, schemas as s
+from . import models as m, papers, schemas as s
 from .security import Account, Scope, account, authorized, current_user
 
 api = APIRouter(prefix="/api/v1")
@@ -103,10 +103,13 @@ def activity(ctx: Access, limit: int = 100):
 
 # --- Correspondencia ---------------------------------------------------------------------------
 @audits.get("/correspondence")
-def correspondence(ctx: Access, direction: str | None = None, limit: int | None = None):
+def correspondence(ctx: Access, direction: str | None = None, limit: int | None = None, annulled: bool = False,
+                   order: str = "fecha"):
     filters = [m.Correspondence.direction == direction] if direction else []
-    query = ctx.query(m.Correspondence).where(*filters).order_by(
-        m.Correspondence.issued.desc().nulls_last(), m.Correspondence.paper_code)
+    filters.append(m.Correspondence.annulled.is_(annulled))
+    sort = ((m.Correspondence.direction, m.Correspondence.part, m.Correspondence.seq) if order == "codigo"
+            else (m.Correspondence.issued.desc().nulls_last(), m.Correspondence.part.desc(), m.Correspondence.seq.desc()))
+    query = ctx.query(m.Correspondence).where(*filters).order_by(*sort)
     if limit:
         query = query.limit(max(1, min(limit, 5000)))
     letters = [row(record) for record in ctx.db.scalars(query)]
@@ -114,25 +117,51 @@ def correspondence(ctx: Access, direction: str | None = None, limit: int | None 
     receipts = grouped(listing(ctx, m.Receipt, m.Receipt.letter_id.in_(ids),
                                order=m.Receipt.received.desc().nulls_last()), "letter_id")
     links = grouped(listing(ctx, m.CorrespondenceLink, m.CorrespondenceLink.source_id.in_(ids)), "source_id")
+    files = grouped(listing(ctx, m.Occurrence, m.Occurrence.letter_id.in_(ids), m.Occurrence.package_id.is_(None),
+                            m.Occurrence.annulled.is_(False), order=m.Occurrence.seq), "letter_id")
+    names = dict(ctx.db.execute(select(m.Document.id, m.Document.name).where(
+        m.Document.audit_id == ctx.audit_id, m.Document.id.in_({f["document_id"] for group in files.values() for f in group}))).all())
     for letter in letters:
         letter["receipts"] = receipts.get(letter["id"], [])
         letter["links"] = links.get(letter["id"], [])
+        letter["files"] = [{"id": f["id"], "document_id": f["document_id"], "paper_code": f["paper_code"],
+                            "name": names.get(f["document_id"], f["path"])} for f in files.get(letter["id"], [])]
     return letters
+
+
+@audits.post("/correspondence/{letter_id}/annul")
+def annul_letter(letter_id: str, data: s.AnnulInput, ctx: Access):
+    letter = ctx.get(m.Correspondence, letter_id)
+    code = letter.paper_code
+    papers.annul_letter(ctx, letter, data.reason)
+    log(ctx, "comunicacion_anulada", letter.id, code=code, reason=data.reason)
+    return row(letter)
+
+
+@audits.post("/occurrences/{occurrence_id}/annul")
+def annul_file(occurrence_id: str, ctx: Access):
+    occurrence = ctx.get(m.Occurrence, occurrence_id)
+    code = occurrence.paper_code
+    papers.annul_attachment(ctx, occurrence)
+    log(ctx, "archivo_retirado", occurrence.id, code=code)
+    return row(occurrence)
 
 
 @audits.post("/correspondence", status_code=201)
 def create_letter(data: s.LetterInput, ctx: Access):
     letter = ctx.add(m.Correspondence, direction="emitida", created_by=ctx.user_id, **data.model_dump())
-    log(ctx, "comunicacion_emitida", letter.id)
+    papers.assign(ctx, letter)
+    log(ctx, "comunicacion_emitida", letter.id, code=letter.paper_code)
     return row(letter)
 
 
 @audits.post("/responses", status_code=201)
 def create_response(data: s.ResponseInput, ctx: Access):
     requirements = [ctx.get(m.Request, str(value)) for value in dict.fromkeys(data.request_ids)]
-    letter = ctx.add(m.Correspondence, direction="recibida", created_by=ctx.user_id, **data.letter.model_dump())
-    receipt = ctx.add(m.Receipt, letter_id=letter.id, **data.receipt.model_dump())
     letter_ids = {request.letter_id for request in requirements}
+    letter = ctx.add(m.Correspondence, direction="recibida", created_by=ctx.user_id, **data.letter.model_dump())
+    papers.assign(ctx, letter, papers.part_for(ctx, "recibida", letter_ids))
+    receipt = ctx.add(m.Receipt, letter_id=letter.id, **data.receipt.model_dump())
     for letter_id in letter_ids:
         ctx.add(m.CorrespondenceLink, source_id=letter.id, target_id=letter_id)
     for request in ctx.db.scalars(ctx.query(m.Request).where(m.Request.letter_id.in_(letter_ids))):
@@ -232,6 +261,7 @@ def create_request(data: s.RequirementInput, ctx: Access):
     if not data.letter.number:
         raise HTTPException(422, "Indique el número de oficio.")
     letter = ctx.add(m.Correspondence, direction="emitida", created_by=ctx.user_id, **data.letter.model_dump())
+    papers.assign(ctx, letter)
     return register_request(ctx, letter, data)
 
 

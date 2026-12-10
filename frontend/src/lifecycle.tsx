@@ -1,6 +1,6 @@
 import { CheckCircle2, Circle, CircleDot, Pencil, Users } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import type { Audit, Client, CommissionEntry, CommissionInput, Member, Overview, Person, StageView, User } from './api';
+import type { Audit, Client, CommissionEntry, CommissionInput, Member, Overview, Person, StageView, SupervisionSummary, User } from './api';
 import { json } from './api';
 import { Badge, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, nullable, value } from './ui';
 
@@ -206,6 +206,8 @@ export function AuditSheetPage({ api, auditId, user, onChanged }: {
         {current && !chief && current.id !== 'concluida' && <p className="muted" style={{ padding: '0 18px 14px' }}>Solo el jefe de comisión registra los entregables y avanza las etapas.</p>}
       </section>
 
+      {overview.summary && <SupervisionCard summary={overview.summary} />}
+
       <CommissionSection api={api} base={base} overview={overview} manager={manager} edit={() => setDialog({ kind: 'commission' })} />
 
       {dialog?.kind === 'edit' && <EditAudit api={api} audit={audit} close={closeDialog} done={done} />}
@@ -236,5 +238,30 @@ function CommissionSection({ api, base, overview, manager, edit }: {
     }}</Remote>}
     {parts.map((part) => <div className="modal-section" key={part}><h3>Parte {part}{part === 1 ? ' · Estudio Previo' : ' · Planificación, Ejecución e Informe'}</h3>
       <p>{overview.commission.filter((entry) => entry.part === part).map((entry) => `${ROLE_LABELS[entry.role]}: ${entry.name}`).join(' · ')}</p></div>)}
+  </section>;
+}
+
+const RESPONSE_LABELS = { sin_respuesta: 'Sin respuesta', parcial: 'Parcial', completa: 'Completa' } as const;
+
+/** Estado de la correspondencia: lo que el supervisor necesita ver de un vistazo. */
+function SupervisionCard({ summary }: { summary: SupervisionSummary }) {
+  const { parts, request_counts: counts } = summary;
+  const open = summary.requests.filter((entry) => entry.response !== 'completa');
+  return <section className="card"><header className="card-header"><div><h2>Estado de la correspondencia</h2>
+    <p>Documentos emitidos (C1) y recibidos (C2) por parte, y oficios de requerimiento pendientes de atención.</p></div></header>
+    <div className="summary-grid">
+      {(['1', '2'] as const).map((part) => <div key={part} className="summary-cell"><span>Parte {part}{part === '1' ? ' · Estudio Previo' : ' · Auditoría'}</span>
+        <strong>{parts[part].emitida} C1 · {parts[part].recibida} C2</strong>
+        {parts[part].anulada > 0 && <small className="muted">{parts[part].anulada} anulados</small>}</div>)}
+      <div className="summary-cell"><span>Requerimientos sin respuesta</span><strong>{counts.sin_respuesta}</strong></div>
+      <div className="summary-cell"><span>Con respuesta parcial</span><strong>{counts.parcial}</strong></div>
+      <div className="summary-cell"><span>Vencidos sin atención completa</span><strong>{counts.vencidos}</strong></div>
+    </div>
+    {open.length > 0 && <Table headings={['Código', 'Oficio', 'Asunto', 'Vence', 'Respuesta']}
+      rows={open.map((entry) => [<strong className="mono">{entry.paper_code || '—'}</strong>, entry.number || '—', entry.subject || '—',
+        <span className={entry.overdue ? 'danger-text' : ''}>{displayDate(entry.due)}{entry.overdue ? ' · vencido' : ''}</span>,
+        <Badge value={entry.response} />])} />}
+    {open.length === 0 && <p className="muted" style={{ padding: '0 18px 14px' }}>No hay requerimientos pendientes de atención.</p>}
+    <p className="muted" style={{ padding: '0 18px 14px' }}>{RESPONSE_LABELS.completa}: {counts.completa} requerimiento(s) atendido(s) completamente.</p>
   </section>;
 }

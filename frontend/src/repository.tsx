@@ -78,8 +78,9 @@ export function RepositoryPage(props: PageContext) {
   </>}</Remote>;
   return <><Heading title="Repositorio documental" subtitle="Inventario, originales preservados y ocurrencias de recepción."
     actions={<><DownloadButton download={download} path={`${base}/exports/inventario`} filename="inventario.xlsx" label="Exportar XLSX" />
-      <DownloadButton download={download} path={`${base}/exports/indice`} filename="indice_documental.xlsx" label="Índice (5 hojas)" />
-      <button className="button primary" onClick={() => setUpload(true)}><FileUp size={17} />Cargar documentos</button></>} />
+      <DownloadButton download={download} path={`${base}/exports/indice`} filename="indice_documental.xlsx" label="Índice documental" />
+      <DownloadButton download={download} path={`${base}/exports/expediente`} filename="expediente.zip" label="Expediente para IA (ZIP)" />
+      {props.audit?.role !== 'supervisor' && <button className="button primary" onClick={() => setUpload(true)}><FileUp size={17} />Cargar documentos</button>}</>} />
     <Remote<DocumentRecord[]> api={api} path={`${base}/documents`}>{(items, refresh) => <>
       <section className="card"><div className="toolbar"><label className="search-input"><Search size={17} />
         <input placeholder="Nombre, código o huella" aria-label="Buscar documentos" value={filter} onChange={(event) => setFilter(event.target.value)} /></label>

@@ -10,7 +10,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from sqlalchemy import String, cast, exists, func, literal_column, or_, select
 
-from . import models as m, schemas as s
+from . import expediente, models as m, papers, schemas as s
 from .providers import OpenAIProvider
 from .storage import LocalStorage, register_document
 from .worker import process_document
@@ -56,8 +56,8 @@ def upload(ctx: Access, file: Annotated[UploadFile, File()],
            receipt_id: Annotated[str | None, Form()] = None):
     if group not in settings(ctx).groups:
         raise HTTPException(422, "Seleccione un grupo documental válido.")
-    if letter_id:
-        ctx.get(m.Correspondence, letter_id)
+    if letter_id and ctx.get(m.Correspondence, letter_id).annulled:
+        raise HTTPException(422, "La comunicación está anulada: no admite archivos.")
     if receipt_id:
         receipt = ctx.get(m.Receipt, receipt_id)
         if letter_id and receipt.letter_id != letter_id:
@@ -69,6 +69,7 @@ def upload(ctx: Access, file: Annotated[UploadFile, File()],
     document = register_document(ctx, file.file, name, group)
     package = ctx.add(m.Package, document_id=document.id) if Path(name).suffix.lower() == ".zip" else None
     occurrence = ctx.add(m.Occurrence, document_id=document.id, letter_id=letter_id, receipt_id=receipt_id, path=name)
+    papers.assign_attachment(ctx, occurrence)
     job = ctx.add(m.Job, document_id=document.id, occurrence_id=occurrence.id, package_id=package.id if package else None)
     log(ctx, "documento_registrado", document.id)
     return {"document": row(document), "job": enqueue(ctx, job)}
@@ -240,68 +241,6 @@ def spreadsheet(filename, headers, rows):
     return workbook(filename, [(filename, headers, rows)])
 
 
-def legacy_map(ctx):
-    return {(entry.kind, entry.entity_id): entry.code for entry in ctx.db.scalars(ctx.query(m.LegacyCode))}
-
-
-def index_export(ctx):
-    """Índice con las cinco hojas y cabeceras del formato histórico, generado desde PostgreSQL."""
-    from .imports import HEADERS
-
-    codes = legacy_map(ctx)
-    runs = {run.id: run for run in ctx.db.scalars(ctx.query(m.ProcessingRun))}
-    packages = {package.id: package for package in ctx.db.scalars(ctx.query(m.Package))}
-    documents_ = {document.id: document for document in ctx.db.scalars(ctx.query(m.Document))}
-    requests_ = {request.id: request for request in ctx.db.scalars(ctx.query(m.Request))}
-    letters = {letter.id: letter for letter in ctx.db.scalars(ctx.query(m.Correspondence))}
-    items = {item.id: item for item in ctx.db.scalars(ctx.query(m.Item))}
-    columns = {name: value.split() for name, value in HEADERS.items()}
-    iso = lambda value: value.isoformat(sep=" ", timespec="seconds") if hasattr(value, "hour") else value.isoformat() if value else None  # noqa: E731
-    request_code = lambda request: request.legacy_code or f"SIGEDA-{request.id[:8]}"  # noqa: E731
-
-    sheets = [("PROCESAMIENTOS", columns["PROCESAMIENTOS"], [
-        [run.code, iso(run.started), iso(run.finished), run.kind, run.origin_code, run.rules_version,
-         run.counts.get("NUMERO_PAQUETES"), run.counts.get("NUMERO_DOCUMENTOS"), run.counts.get("NUMERO_PROCESADOS"),
-         run.counts.get("NUMERO_REVISAR"), run.status, run.backup_location, run.summary]
-        for run in sorted(runs.values(), key=lambda run: run.code)])]
-    sheets.append(("PAQUETES", columns["PAQUETES"], [
-        [package.code or f"SIGEDA-{package.id[:8]}", runs[package.run_id].code if package.run_id in runs else None,
-         iso(package.created), package.kind or ("ARCHIVO" if package.document_id else None),
-         package.name or (documents_[package.document_id].name if package.document_id in documents_ else None),
-         package.source_path, package.sha256 or (documents_[package.document_id].sha256 if package.document_id in documents_ else None),
-         None, None, None, package.legacy_status, package.observation]
-        for package in sorted(packages.values(), key=lambda package: (package.code or "~", package.created))]))
-    occurrence_rows = []
-    for occurrence in ctx.db.scalars(ctx.query(m.Occurrence).order_by(m.Occurrence.legacy_code.nulls_last(), m.Occurrence.path)):
-        document = documents_[occurrence.document_id]
-        package = packages.get(occurrence.package_id)
-        code = occurrence.legacy_code or document.code or f"SIGEDA-{document.id[:8]}"
-        occurrence_rows.append([
-            code, package.code if package else None, runs[package.run_id].code if package and package.run_id in runs else None,
-            iso(document.created), document.group, document.kind, iso(document.doc_date), document.doc_number, document.issuer,
-            documents_[document.parent_id].code if document.parent_id in documents_ else None, document.name, occurrence.path,
-            None, None, occurrence.organized_path, document.description, document.sha256, document.size,
-            document.name.rsplit(".", 1)[-1].lower() if "." in document.name else None,
-            occurrence.legacy_status or document.status.upper(),
-            document.code if code != document.code and document.sha256 else None, occurrence.observation])
-    sheets.append(("DOCUMENTOS", columns["DOCUMENTOS"], occurrence_rows))
-    request_rows = []
-    for item in sorted(items.values(), key=lambda item: (request_code(requests_[item.request_id]), item.position)):
-        request = requests_[item.request_id]
-        letter = letters[request.letter_id]
-        request_rows.append([request_code(request), None, letter.number, iso(letter.issued), item.numeral, item.text,
-                             item.description, item.legacy_status, None])
-    sheets.append(("REQUERIMIENTOS", columns["REQUERIMIENTOS"], request_rows))
-    sheets.append(("RELACIONES", columns["RELACIONES"], [
-        [relation.legacy_code or f"SIGEDA-{relation.id[:8]}", documents_[relation.document_id].code,
-         request_code(requests_[relation.request_id]), items[relation.item_id].numeral if relation.item_id else None,
-         relation.legacy_type or relation.relation_type, relation.justification, relation.confidence,
-         relation.legacy_state if relation.state == "importada" else relation.state.upper()]
-        for relation in ctx.db.scalars(ctx.query(m.Evidence).order_by(m.Evidence.legacy_code.nulls_last(), m.Evidence.created))]))
-    order = ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS"]
-    return workbook("indice_documental", sorted(sheets, key=lambda sheet: order.index(sheet[0])))
-
-
 @audits.get("/exports/{kind}")
 def export(kind: str, ctx: Access):
     log(ctx, "exportacion_generada", ctx.audit_id, kind=kind)
@@ -331,15 +270,19 @@ def export(kind: str, ctx: Access):
                              len(d["occurrences"]), "\n".join(o["path"] for o in d["occurrences"])]
                             for d in documents(ctx, limit=5000)])
     if kind == "correspondencia":
-        letters = correspondence(ctx)
+        letters = correspondence(ctx, order="codigo")
         titles = {letter["id"]: letter["paper_code"] or letter["number"] or letter["subject"][:40] for letter in letters}
-        return spreadsheet(kind, ["Dirección", "Tipo", "Número", "Emisión", "Código", "Entidad", "Asunto", "Comentario",
-                                  "Recepción efectiva", "Canal", "SGD", "Vinculado a"],
-                           [[c["direction"], c["kind"], c["number"], c["issued"], c["paper_code"], c["entity"], c["subject"],
+        return spreadsheet(kind, ["Código", "Dirección", "Parte", "Tipo", "Número", "Emisión", "Entidad", "Asunto", "Comentario",
+                                  "Recepción efectiva", "Canal", "SGD", "Vinculado a", "Archivos", "Código original"],
+                           [[c["paper_code"], c["direction"], c["part"], c["kind"], c["number"], c["issued"], c["entity"], c["subject"],
                              c["comment"], event.get("received"), event.get("channel"), ", ".join(event.get("sgd_codes", [])),
-                             ", ".join(f"{link['kind']}: {titles.get(link['target_id'], '')}" for link in c["links"])]
+                             ", ".join(f"{link['kind']}: {titles.get(link['target_id'], '')}" for link in c["links"]),
+                             "\n".join(f"{f['paper_code']} · {f['name']}" for f in c["files"]),
+                             c["legacy_paper_code"] if c["legacy_paper_code"] != c["paper_code"] else None]
                             for c in letters for event in c["receipts"] or [{}]])
     if kind == "indice":
-        return index_export(ctx)
+        return workbook("indice_documental", expediente.index_sheets(ctx))
+    if kind == "expediente":
+        return expediente.package(ctx)
     raise HTTPException(404, "La exportación solicitada no existe.")
 

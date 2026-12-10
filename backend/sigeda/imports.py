@@ -24,7 +24,7 @@ from openpyxl import load_workbook
 from sqlalchemy import func
 from zipfile import BadZipFile, ZipFile
 
-from . import models as m
+from . import models as m, papers
 from .extraction import MAX_ARCHIVE_TOTAL, archive_name
 from .documents import spreadsheet
 from .schemas import ImportProposal
@@ -451,12 +451,34 @@ def warn(record, message):
 
 # --- Promoción de la matriz de correspondencia ---------------------------------------------------
 def find_letter(ctx, direction, code, number, issued, subject):
-    query = ctx.query(m.Correspondence).where(m.Correspondence.direction == direction)
+    query = ctx.query(m.Correspondence).where(m.Correspondence.direction == direction, m.Correspondence.annulled.is_(False))
+    parsed = papers.parse(code, direction)
+    if parsed:
+        found = ctx.db.scalar(query.where(m.Correspondence.part == parsed[0], m.Correspondence.seq == parsed[1]))
+        if found is not None and (found.legacy_paper_code == code or found.number == number):
+            return found
     if code:
-        return ctx.db.scalar(query.where(m.Correspondence.paper_code == code))
+        found = ctx.db.scalar(query.where(m.Correspondence.legacy_paper_code == code))
+        if found is not None:
+            return found
     return ctx.db.scalar(query.where(m.Correspondence.number.is_not_distinct_from(number),
                                      m.Correspondence.issued.is_not_distinct_from(issued),
                                      m.Correspondence.subject == subject).limit(1))
+
+
+def place(ctx, record, letter, code, counts, targets=()):
+    """Asigna el código C: respeta el histórico (C1.n → C1.1.n) si está libre; si no, el siguiente de la parte."""
+    parsed = papers.parse(code, letter.direction)
+    part = parsed[0] if parsed else papers.part_for(ctx, letter.direction, targets)
+    papers.assign(ctx, letter, part, parsed[1] if parsed else None)
+    if parsed and letter.seq != parsed[1]:
+        warn(record, f"El código {code} ya estaba ocupado: se asignó {letter.paper_code}.")
+        counts["codigos_reasignados"] += 1
+    elif code and not parsed:
+        warn(record, f"El código {code} no sigue el formato C1/C2: se asignó {letter.paper_code}.")
+        counts["codigos_reasignados"] += 1
+    elif parsed and code != letter.paper_code:
+        counts["codigos_normalizados"] += 1
 
 
 def promote_correspondence(ctx, batch):
@@ -476,9 +498,10 @@ def promote_correspondence(ctx, batch):
             if letter is not None:
                 counts["emitidas_existentes"] += 1
             else:
-                letter = ctx.add(m.Correspondence, direction="emitida", kind="Documento importado", paper_code=code,
+                letter = ctx.add(m.Correspondence, direction="emitida", kind="Documento importado", legacy_paper_code=code,
                                  entity=text(fields["entidad"], 250) or "", comment=text(fields["comentario_emitido"]) or "",
                                  created_by=ctx.user_id, **values)
+                place(ctx, record, letter, code, counts)
                 counts["comunicaciones_creadas"] += 1
                 if proposed.get("requerimiento"):
                     request = ctx.add(m.Request, letter_id=letter.id, business_days=5)
@@ -500,9 +523,11 @@ def promote_correspondence(ctx, batch):
             if letter is not None:
                 counts["recibidas_existentes"] += 1
             else:
-                letter = ctx.add(m.Correspondence, direction="recibida", kind="Documento importado", paper_code=code,
+                letter = ctx.add(m.Correspondence, direction="recibida", kind="Documento importado", legacy_paper_code=code,
                                  entity=text(fields["entidad"], 250) or "", comment=text(fields["comentario_recibido"]) or "",
                                  reference=text(proposed.get("medio_original"), 250), created_by=ctx.user_id, **values)
+                target = anchors.get(proposed.get("fila_oficio"))
+                place(ctx, record, letter, code, counts, [target] if target else [])
                 counts["comunicaciones_creadas"] += 1
                 if any((proposed.get("recepcion"), proposed.get("medio"), proposed.get("sgd"))):
                     ctx.add(m.Receipt, letter_id=letter.id, channel=(proposed.get("medio") or "Sin canal")[:60],
@@ -720,6 +745,7 @@ def attach_request(ctx, code, number_, issued, audit, record, counts):
         letter = ctx.add(m.Correspondence, direction="emitida", kind="Oficio", number=number_, issued=issued,
                          entity=audit.entity, subject=f"Requerimiento de información {code}",
                          comment="Registrado desde el índice documental (hoja REQUERIMIENTOS).", created_by=ctx.user_id)
+        papers.assign(ctx, letter)
         counts["oficios_creados"] += 1
     request = ctx.add(m.Request, letter_id=letter.id, legacy_code=code, business_days=5)
     counts["requerimientos"] += 1

@@ -27,7 +27,7 @@ const states: Record<string, [string, string]> = {
   propuesta: ['Propuesta', 'amber'], rechazada: ['Rechazada', 'rose'], desactualizada: ['Por actualizar', 'amber'],
   importada: ['Importada · sin verificar', 'violet'], historico: ['Histórico · sin original', 'slate'],
   'RESPUESTA-IDENTIFICADA': ['Hist.: respuesta identificada', 'teal'], 'RESPUESTA-PARCIAL': ['Hist.: respuesta parcial', 'amber'],
-  'SIN-RESPUESTA': ['Hist.: sin respuesta', 'rose'], activa: ['Activa', 'green'], inactiva: ['Inactiva', 'slate'],
+  'SIN-RESPUESTA': ['Hist.: sin respuesta', 'rose'], sin_respuesta: ['Sin respuesta', 'rose'], anulada: ['Anulada', 'slate'], activa: ['Activa', 'green'], inactiva: ['Inactiva', 'slate'],
   por_iniciar: ['Por iniciar', 'slate'], planeamiento: ['Planeamiento', 'blue'], planificacion: ['Planificación', 'blue'],
   ejecucion: ['Ejecución', 'teal'], elaboracion_informe: ['Elaboración de Informe', 'violet'], concluida: ['Concluida', 'green'],
 };
@@ -149,8 +149,8 @@ export const letterTitle = (letter: Letter) => [letter.kind, letter.number].filt
 export function LetterFields({ incoming = false }: { incoming?: boolean }) {
   return <><div className="form-grid"><Field label="Tipo de documento"><select name="kind" defaultValue="Oficio"><option>Oficio</option><option>Informe</option><option>Correo electrónico</option><option>Memorando</option><option>Otro</option></select></Field>
     <Field label="Número de documento"><input name="number" required={!incoming} maxLength={120} placeholder="Ej. 015-2026" /></Field>
-    <Field label="Fecha de emisión"><input name="issued" type="date" /></Field>
-    <Field label="Código de papel de trabajo"><input name="paper_code" maxLength={80} /></Field></div>
+    <Field label="Fecha de emisión"><input name="issued" type="date" /></Field></div>
+    <p className="muted">El código de papel de trabajo ({incoming ? 'C2' : 'C1'}.parte.n) lo asigna el sistema al guardar y no se modifica.</p>
     <div className="form-grid"><Field label="Entidad"><input name="entity" required maxLength={250} /></Field>
       <Field label="Unidad orgánica"><input name="unit" maxLength={250} /></Field></div>
     <Field label="Referencia"><input name="reference" maxLength={250} /></Field>
@@ -161,7 +161,7 @@ export function LetterFields({ incoming = false }: { incoming?: boolean }) {
 
 export function letterData(form: FormData) {
   return { kind: value(form, 'kind'), number: nullable(form, 'number'), issued: nullable(form, 'issued'),
-    entity: value(form, 'entity'), unit: nullable(form, 'unit'), reference: nullable(form, 'reference'), subject: value(form, 'subject'), paper_code: nullable(form, 'paper_code'), comment: value(form, 'comment') };
+    entity: value(form, 'entity'), unit: nullable(form, 'unit'), reference: nullable(form, 'reference'), subject: value(form, 'subject'), comment: value(form, 'comment') };
 }
 
 export const CHANNELS = ['Correo electrónico', 'SGD virtual', 'SGD presencial', 'WhatsApp', 'Mesa de partes virtual',

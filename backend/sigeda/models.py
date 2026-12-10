@@ -192,6 +192,15 @@ class Correspondence(Scoped, Base):
     comment: Mapped[str] = mapped_column(Text, default="")
     created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now)
     created_by: Mapped[str | None] = mapped_column(String(36))
+    # Código C de papeles de trabajo: C1 (emitido) o C2 (recibido) . parte . correlativo.
+    part: Mapped[int | None] = mapped_column(Integer)
+    seq: Mapped[int | None] = mapped_column(Integer)
+    legacy_paper_code: Mapped[str | None] = mapped_column(String(80))
+    annulled: Mapped[bool] = mapped_column(Boolean, default=False)
+    annulled_code: Mapped[str | None] = mapped_column(String(40))
+    annulled_reason: Mapped[str | None] = mapped_column(Text)
+    annulled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    annulled_by: Mapped[str | None] = mapped_column(String(36))
 
 
 class CorrespondenceLink(Scoped, Base):
@@ -347,6 +356,10 @@ class Occurrence(Scoped, Base):
     organized_path: Mapped[str | None] = mapped_column(Text)
     legacy_status: Mapped[str | None] = mapped_column(String(40))
     observation: Mapped[str | None] = mapped_column(Text)
+    # Archivo de una comunicación: <código C de la comunicación>.<m> (cuarto nivel).
+    seq: Mapped[int | None] = mapped_column(Integer)
+    paper_code: Mapped[str | None] = mapped_column(String(40))
+    annulled: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 JOB_STATES = ("pendiente", "procesando", "completo", "parcial", "error", "cancelado")
