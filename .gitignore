@@ -13,3 +13,8 @@ node_modules/
 dist/
 .pytest_cache/
 .playwright/
+
+# Material de diseño institucional recibido (no versionar el paquete original ni logos sin autorización)
+diseno-auditoria.zip
+diseno/
+frontend/public/img/logo-institucional*.png

@@ -1,8 +1,8 @@
-import '@fontsource-variable/inter';
 import './style.css';
+import './theme-cgr.css';
 import {
   Archive, ArrowDownLeft, ArrowRight, Building2, ChevronDown, ChevronRight, ClipboardList, Database, FileUp, FolderTree,
-  KeyRound, LayoutDashboard, LogOut, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
+  Eye, EyeOff, KeyRound, LayoutDashboard, Lock, LogOut, Mail, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -41,7 +41,14 @@ function route() {
 
 function Brand() {
   return <div className="brand"><div className="brand-icon"><ShieldCheck size={26} strokeWidth={1.8} /></div>
-    <div><strong>SIGEDA</strong><span>Gestión de evidencia</span></div></div>;
+    <div><strong>SIGEDA</strong><span>Gestión documental de auditoría</span></div></div>;
+}
+
+/** Espacio reservado para el logo institucional: muestra /img/logo-institucional.png solo si se colocó el archivo autorizado. */
+function LogoSlot({ variant = '' }: { variant?: string }) {
+  const [missing, setMissing] = useState(false);
+  if (missing) return <span className="logo-slot placeholder" aria-hidden="true">Logo</span>;
+  return <span className="logo-slot"><img src={`/img/logo-institucional${variant}.png`} alt="Logo institucional" onError={() => setMissing(true)} /></span>;
 }
 
 const adminModule = { key: 'usuarios', label: 'Usuarios', icon: Users };
@@ -57,22 +64,29 @@ function Login({ onLogin, health }: { onLogin: (token: string, user: User) => vo
     onLogin(response.token, response.user);
   };
   function selectDemo(address: string) { setEmail(address); setPassword('SigedaDemo2026!'); }
+  const [reveal, setReveal] = useState(false);
   return <main className="login-shell">
-    <section className="login-brand"><Brand /><div className="login-intro">{demo && <span className="demo-pill"><span /> Entorno de demostración</span>}
-      <h1>Gestión de evidencia documental de auditoría</h1>
-      <p>Registra la correspondencia, controla los plazos y consulta la evidencia de cada numeral en el espacio de tu comisión.</p>
-    </div><div className="login-bottom">{demo ? 'SIGEDA · Datos sintéticos de demostración' : `SIGEDA ${health?.version || ''} · Uso exclusivo de la comisión`}</div></section>
+    <section className="login-side"><LogoSlot variant="-blanco" />
+      <div className="login-mark"><div className="brand-icon"><ShieldCheck size={32} strokeWidth={1.7} /></div>
+        <div><strong>SIGEDA</strong><span>Sistema de Gestión Documental de Auditoría de Desempeño</span></div></div>
+      <div className="login-bottom">{demo ? 'Entorno de demostración · datos sintéticos' : `Versión ${health?.version || ''} · Uso exclusivo de la comisión`}</div></section>
     <section className="login-content"><div className="login-panel">
-      <div className="login-icon"><ShieldCheck size={27} /></div><h2>Iniciar sesión</h2>
-      <p>{demo ? 'Ingresa con una cuenta de demostración para acceder a tu auditoría.' : 'Ingresa con la cuenta asignada por la administración del sistema.'}</p>
-      <Form onSave={authenticate} label="Ingresar a SIGEDA">
-        <Field label="Correo electrónico"><input name="email" type="email" autoComplete="username" required placeholder={demo ? 'nombre@sigeda.demo' : 'nombre@entidad.gob.pe'} value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
-        <Field label="Contraseña"><input name="password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
+      <h2>Iniciar sesión</h2>
+      <p>{demo ? 'Ingrese con una cuenta de demostración para acceder a su auditoría.' : 'Ingrese con la cuenta asignada por la administración del sistema.'}</p>
+      <Form onSave={authenticate} label="Ingresar">
+        <Field label="Correo electrónico"><span className="icon-input"><Mail size={18} />
+          <input name="email" type="email" autoComplete="username" required placeholder={demo ? 'nombre@sigeda.demo' : 'nombre@entidad.gob.pe'} value={email} onChange={(event) => setEmail(event.target.value)} /></span></Field>
+        <Field label="Contraseña"><span className="icon-input"><Lock size={18} />
+          <input name="password" type={reveal ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+          <button type="button" className="reveal" aria-label={reveal ? 'Ocultar contraseña' : 'Mostrar contraseña'} title={reveal ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+            onClick={(event) => { event.preventDefault(); setReveal(!reveal); }}>{reveal ? <EyeOff size={18} /> : <Eye size={18} />}</button></span></Field>
       </Form>
       {demo && <div className="demo-accounts"><strong>Cuentas de prueba</strong>
         <button onClick={() => selectDemo('jefe@sigeda.demo')}><span>Jefa de comisión <small>Auditoría piloto</small></span><ArrowRight size={16} /></button>
         <button onClick={() => selectDemo('integrante@sigeda.demo')}><span>Integrante <small>Segunda auditoría sintética</small></span><ArrowRight size={16} /></button>
+        <button onClick={() => selectDemo('supervisor@sigeda.demo')}><span>Supervisora <small>Solo consulta</small></span><ArrowRight size={16} /></button>
       </div>}
+      <p className="login-help"><strong>¿Olvidó su contraseña?</strong> Solicite el restablecimiento a la administración del sistema.</p>
     </div></section>
   </main>;
 }
@@ -169,7 +183,7 @@ function App() {
       default: content = <DashboardPage {...pageProps} key={base} />;
     }
   }
-  return <div className="shell">
+  return <div className="shell"><a className="skip-link" href="#contenido" onClick={(event) => { event.preventDefault(); document.getElementById('contenido')?.focus(); }}>Saltar al contenido</a>
     {menu && <button className="mobile-scrim" aria-label="Cerrar el menú" onClick={() => setMenu(false)} />}
     <aside className={`sidebar ${menu ? 'is-open' : ''}`}>
       <a href="#/dashboard" className="brand-link" aria-label="Inicio de SIGEDA"><Brand /></a>
@@ -185,16 +199,18 @@ function App() {
     <div className="workspace">
       <header className="topbar">
         <div className="breadcrumb"><button className="icon-button mobile-menu" aria-label="Abrir menú" onClick={() => setMenu(!menu)}>{menu ? <X size={22} /> : <Menu size={22} />}</button>
-          <span>Espacio de trabajo</span><ChevronRight size={14} /><strong>{label}</strong></div>
+          <LogoSlot /><span>Espacio de trabajo</span><ChevronRight size={14} /><strong>{label}</strong></div>
         <div className="top-actions"><a href="#/buscador" className="icon-button" aria-label="Buscar evidencia" title="Buscar evidencia"><Search size={20} /></a><span className="top-divider" />
-          {health?.demo && <span className="demo-pill"><span /> Modo demo</span>}</div>
+          {health?.demo && <span className="demo-pill"><span /> Modo demo</span>}
+          <span className="session-pill">{user?.name || 'Sesión'}<button className="exit" onClick={logout}><LogOut size={14} />Salir</button></span></div>
       </header>
       {audit && <div className="audit-bar"><div className="audit-info"><span className="audit-icon"><Building2 size={20} /></span><div><span>Auditoría activa</span><strong>{audit.name}</strong></div></div>
         <div className="audit-meta"><span>{audit.code}</span><span>{audit.period}</span><a className="audit-stage" href="#/ficha"><span />{audit.stage_label}</a></div>
         <label className="audit-switch"><span className="sr-only">Cambiar auditoría activa</span><select value={audit.id} onChange={(event) => selectAudit(event.target.value)}>
           {workable.map((entry) => <option value={entry.id} key={entry.id}>{entry.code} · {entry.name}</option>)}</select><ChevronDown size={16} /></label>
       </div>}
-      <main className="main-content">{content}</main>
+      <main className="main-content" id="contenido" tabIndex={-1}>{content}</main>
+      <footer className="app-footer">SIGEDA · Sistema de Gestión Documental de Auditoría de Desempeño</footer>
       {passwordDialog && <Modal title="Cambiar contraseña" close={() => setPasswordDialog(false)}>
         <ChangePassword api={api} onChanged={replaceSession} close={() => setPasswordDialog(false)} /></Modal>}
     </div>
