@@ -215,12 +215,45 @@ class Scope:
             raise HTTPException(403, "Se requiere el rol de jefe de comisión.")
 
 
-def authorized(audit_id: UUID, user_id: Annotated[str, Depends(current_user)],
+READ_ONLY_POSTS = ("/search",)
+
+
+def authorized(audit_id: UUID, request: Request, user_id: Annotated[str, Depends(current_user)],
                db: Annotated[Database, Depends(session)]):
     audit_id = str(audit_id)
     set_scope(db, "user_id", user_id)
     role = db.scalar(select(Member.role).where(Member.audit_id == audit_id, Member.user_id == user_id))
     if role is None:
         raise HTTPException(404, "Auditoría no disponible.")
+    if role == "supervisor" and request.method not in ("GET", "HEAD") and not request.url.path.endswith(READ_ONLY_POSTS):
+        raise HTTPException(403, "El rol de supervisión es de consulta: no puede registrar ni modificar información.")
     set_scope(db, "audit_id", audit_id)
     return Scope(db, audit_id, user_id, role)
+
+
+def managed(audit_id: UUID, person: Annotated[Account, Depends(account)],
+            db: Annotated[Database, Depends(session)]):
+    """Gestión de la auditoría y su comisión: jefatura de la comisión o administración."""
+    audit_id = str(audit_id)
+    set_scope(db, "user_id", person.id)
+    if person.is_admin:
+        set_scope(db, "is_admin", "true")
+    role = db.scalar(select(Member.role).where(Member.audit_id == audit_id, Member.user_id == person.id))
+    if role != "jefe" and not person.is_admin:
+        raise HTTPException(403 if role else 404, "Solo la jefatura de comisión o la administración gestionan la auditoría.")
+    set_scope(db, "audit_id", audit_id)
+    return Scope(db, audit_id, person.id, role or "admin")
+
+
+def viewer(audit_id: UUID, person: Annotated[Account, Depends(account)],
+           db: Annotated[Database, Depends(session)]):
+    """Ficha de la auditoría: integrantes de la comisión o administración (solo metadatos y comisión)."""
+    audit_id = str(audit_id)
+    set_scope(db, "user_id", person.id)
+    if person.is_admin:
+        set_scope(db, "is_admin", "true")
+    role = db.scalar(select(Member.role).where(Member.audit_id == audit_id, Member.user_id == person.id))
+    if role is None and not person.is_admin:
+        raise HTTPException(404, "Auditoría no disponible.")
+    set_scope(db, "audit_id", audit_id)
+    return Scope(db, audit_id, person.id, role or "admin")

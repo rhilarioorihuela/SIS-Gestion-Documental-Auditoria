@@ -44,9 +44,37 @@ class Audit(Entity, Base):
     name: Mapped[str] = mapped_column(String(250))
     entity: Mapped[str] = mapped_column(String(250))
     period: Mapped[str] = mapped_column(String(60))
-    stage: Mapped[str] = mapped_column(String(40), default="Ejecución")
+    stage: Mapped[str] = mapped_column(String(40), default="por_iniciar")
+    os_part1: Mapped[str | None] = mapped_column(String(60))
+    os_part2: Mapped[str | None] = mapped_column(String(60))
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_by: Mapped[str | None] = mapped_column(String(36))
+
+
+# Etapas de la auditoría de desempeño, en orden. La Parte 1 es el Estudio Previo.
+STAGES = ("por_iniciar", "planeamiento", "planificacion", "ejecucion", "elaboracion_informe", "concluida")
+STAGE_LABELS = {
+    "por_iniciar": "Por iniciar", "planeamiento": "Planeamiento", "planificacion": "Planificación",
+    "ejecucion": "Ejecución", "elaboracion_informe": "Elaboración de Informe", "concluida": "Concluida",
+}
+# Entregable que cierra cada etapa.
+DELIVERABLES = {
+    "planeamiento": "Estudio Previo", "planificacion": "Plan de Auditoría",
+    "ejecucion": "Informe Preliminar", "elaboracion_informe": "Informe de Auditoría",
+}
+ROLES = ("supervisor", "jefe", "integrante")
+MAX_MEMBERS = 4
+
+
+def stage_part(stage):
+    return 1 if stage in ("por_iniciar", "planeamiento") else 2
+
+
+class AuditCounter(Base):
+    __tablename__ = "audit_counters"
+    year: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last: Mapped[int] = mapped_column(Integer)
 
 
 class User(Entity, Base):
@@ -63,9 +91,15 @@ class User(Entity, Base):
     token_version: Mapped[int] = mapped_column(Integer, default=1)
     password_changed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    cgr_code: Mapped[str | None] = mapped_column(String(30))
+    career: Mapped[str | None] = mapped_column(String(150))
+    birth_date: Mapped[date | None] = mapped_column(Date)
+    phone: Mapped[str | None] = mapped_column(String(30))
 
 
 PRIVATE_USER_FIELDS = ("password_hash", "failed_attempts", "locked_until", "token_version")
+# Datos personales opcionales: solo jefatura, supervisión y administración.
+PERSONAL_FIELDS = ("birth_date", "phone")
 
 
 class SecurityEvent(Entity, Base):
@@ -84,11 +118,43 @@ class Member(Scoped, Base):
     __tablename__ = "audit_members"
     __table_args__ = scoped(
         UniqueConstraint("audit_id", "user_id"),
-        CheckConstraint("role IN ('jefe', 'integrante')"),
+        CheckConstraint("role IN ('supervisor', 'jefe', 'integrante')"),
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     role: Mapped[str] = mapped_column(String(20))
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CommissionHistory(Scoped, Base):
+    """Composición de la comisión registrada para cada parte de la auditoría."""
+
+    __tablename__ = "commission_history"
+    __table_args__ = scoped(UniqueConstraint("audit_id", "part", "user_id"))
+    part: Mapped[int] = mapped_column(Integer)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    role: Mapped[str] = mapped_column(String(20))
+    recorded: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    recorded_by: Mapped[str | None] = mapped_column(String(36))
+
+
+class Milestone(Scoped, Base):
+    """Entregable aprobado que cierra una etapa."""
+
+    __tablename__ = "audit_milestones"
+    __table_args__ = scoped(
+        UniqueConstraint("audit_id", "stage"),
+        ref("document_id", "documents"), ref("notification_document_id", "documents"),
+    )
+    stage: Mapped[str] = mapped_column(String(30))
+    deliverable: Mapped[str] = mapped_column(String(40))
+    number: Mapped[str | None] = mapped_column(String(120))
+    approved_on: Mapped[date] = mapped_column(Date)
+    document_id: Mapped[str | None] = mapped_column(String(36))
+    notified_on: Mapped[date | None] = mapped_column(Date)
+    notification_document_id: Mapped[str | None] = mapped_column(String(36))
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_by: Mapped[str | None] = mapped_column(String(36))
 
 
 GROUPS = [

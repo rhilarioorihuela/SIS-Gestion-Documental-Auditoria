@@ -1,10 +1,27 @@
 export interface User {
   id: string; name: string; email: string; is_admin: boolean; active: boolean; must_change_password: boolean;
   last_login?: string | null; created?: string;
+  cgr_code?: string | null; career?: string | null; birth_date?: string | null; phone?: string | null;
 }
+export interface Person { id: string; name: string; email: string; cgr_code: string; career: string }
 export interface Health { status: string; demo: boolean; auth_mode: string; version: string }
 export interface SecurityEvent { id: string; event: string; email: string | null; ip: string | null; created: string }
-export interface Audit { id: string; code: string; name: string; entity: string; period: string; stage: string; role: string }
+export type Role = 'supervisor' | 'jefe' | 'integrante' | 'admin';
+export interface Audit {
+  id: string; code: string; name: string; entity: string; period: string; stage: string; stage_label: string; part: 1 | 2;
+  role: Role | null; os_part1: string | null; os_part2: string | null; created?: string;
+}
+export interface Milestone {
+  id: string; stage: string; deliverable: string; number: string | null; approved_on: string; document_id: string | null;
+  notified_on: string | null; notification_document_id: string | null; notes: string;
+}
+export interface StageView {
+  id: string; label: string; part: 1 | 2; deliverable: string | null; milestone: Milestone | null;
+  status: 'completada' | 'en_curso' | 'pendiente';
+}
+export interface CommissionEntry { part: 1 | 2; user_id: string; role: Exclude<Role, 'admin'>; name: string; cgr_code: string | null }
+export interface Overview { audit: Audit; stages: StageView[]; commission: CommissionEntry[] }
+export interface CommissionInput { supervisor_id: string; chief_id: string; member_ids: string[] }
 export interface Receipt { id: string; received: string | null; channel: string; sgd_codes: string[]; completeness: string; late?: boolean | null }
 export interface Letter {
   id: string; direction: string; kind: string; number: string | null; issued: string | null;
@@ -54,7 +71,10 @@ export interface Settings {
   holidays: string[]; calendar_version: number; role: string; groups: string[];
   storage_mode: string; drive_status: string; ai_status: string; auth_mode: string;
 }
-export interface Member { id: string; user_id: string; email: string; name: string; role: string; active: boolean }
+export interface Member {
+  id: string; user_id: string; email: string; name: string; role: Exclude<Role, 'admin'>; active: boolean;
+  cgr_code: string | null; career: string | null; birth_date?: string | null; phone?: string | null;
+}
 export type ImportCounts = { filas: number; incidencias: number; advertencias?: number; confirmado: boolean } & Record<string, number | boolean | undefined>;
 export interface ImportBatch {
   id: string; kind: string; filename: string; created: string; counts: ImportCounts; reused?: boolean;

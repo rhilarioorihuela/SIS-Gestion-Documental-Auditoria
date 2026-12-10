@@ -28,40 +28,69 @@ class PasswordChange(Input):
     new: Secret
 
 
-class UserInput(Input):
+FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
+CgrCode = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=2, max_length=30,
+                                           pattern=r"^[A-Za-z0-9.\-/]+$")]
+Career = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=150)]
+Phone = Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=30, pattern=r"^[0-9+()\s-]+$")]
+
+
+class PersonFields(Input):
+    cgr_code: CgrCode | None = None
+    career: Career | None = None
+    birth_date: date | None = None
+    phone: Phone | None = None
+
+
+class UserInput(PersonFields):
     email: Email
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
+    name: FullName
     is_admin: bool = False
     password: Secret | None = None
 
 
-class UserEdit(Input):
-    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
-    is_admin: bool
-    active: bool
+class UserEdit(PersonFields):
+    """Solo se aplican los campos enviados."""
+
+    name: FullName | None = None
+    is_admin: bool | None = None
+    active: bool | None = None
+
+
+Stage = Literal["por_iniciar", "planeamiento", "planificacion", "ejecucion", "elaboracion_informe", "concluida"]
+ServiceOrder = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
+class Commission(Input):
+    supervisor_id: UUID
+    chief_id: UUID
+    member_ids: list[UUID] = Field(min_length=1, max_length=4)
 
 
 class AuditInput(Input):
-    code: Annotated[Code, Field(max_length=40)]
-    name: Short
+    """La idea de auditoría: el código ADE lo asigna el sistema."""
+
     entity: Short
+    name: Short  # Materia general de control (tentativa)
     period: Annotated[Code, Field(max_length=60)]
+    commission: Commission
 
 
 class AuditEdit(Input):
-    name: Short
     entity: Short
+    name: Short
     period: Annotated[Code, Field(max_length=60)]
-    stage: Annotated[Code, Field(max_length=40)]
+    os_part1: ServiceOrder | None = None
+    os_part2: ServiceOrder | None = None
 
 
 class MemberInput(Input):
     email: Short
-    role: Literal["jefe", "integrante"] = "integrante"
+    role: Literal["supervisor", "jefe", "integrante"] = "integrante"
 
 
 class MemberEdit(Input):
-    role: Literal["jefe", "integrante"]
+    role: Literal["supervisor", "jefe", "integrante"]
 
 
 class CalendarInput(Input):

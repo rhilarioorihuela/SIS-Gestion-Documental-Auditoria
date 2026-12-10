@@ -2,13 +2,14 @@ import '@fontsource-variable/inter';
 import './style.css';
 import {
   Archive, ArrowDownLeft, ArrowRight, Building2, ChevronDown, ChevronRight, ClipboardList, Database, FileUp,
-  KeyRound, LayoutDashboard, LogOut, Menu, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
+  KeyRound, LayoutDashboard, LogOut, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, downloader, json } from './api';
 import type { Audit, Health, User } from './api';
 import { DashboardPage } from './dashboard';
+import { AuditSheetPage, ROLE_LABELS } from './lifecycle';
 import {
   AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
   RequestsPage, SearchPage, SettingsPage, UsersPage,
@@ -16,7 +17,7 @@ import {
 import { Field, Form, Heading, Message, Modal, value } from './ui';
 
 const modules = [
-  { group: 'General', items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { key: 'auditorias', label: 'Auditorías', icon: Building2 }] },
+  { group: 'General', items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { key: 'auditorias', label: 'Auditorías', icon: Building2 }, { key: 'ficha', label: 'Ficha y etapas', icon: Milestone }] },
   { group: 'Gestión documental', items: [
     { key: 'emitida', label: 'Correspondencia emitida', icon: Send },
     { key: 'recibida', label: 'Correspondencia recibida', icon: ArrowDownLeft },
@@ -134,14 +135,17 @@ function App() {
       <button className="link-button" onClick={logout}>Cerrar sesión</button>
     </div></section>
   </main>;
-  const audit = audits.find((entry) => entry.id === selected) || audits[0];
+  const workable = audits.filter((entry) => entry.role);
+  const audit = workable.find((entry) => entry.id === selected) || workable[0];
   const navigation = user?.is_admin ? modules.map((group) => group.group === 'Administración'
     ? { ...group, items: [...group.items, adminModule] } : group) : modules;
   const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
   const base = `/audits/${audit?.id}`;
   const pageProps = { api, base, download, detail: current.detail, audit };
   let content;
-  if (current.page === 'auditorias') content = <AuditsPage api={api} audits={audits} refreshAudits={refreshAudits} selectAudit={selectAudit} isAdmin={Boolean(user?.is_admin)} />;
+  if (current.page === 'auditorias') content = <AuditsPage api={api} audits={audits} refreshAudits={refreshAudits} selectAudit={selectAudit} user={user} />;
+  else if (current.page === 'ficha' && (current.detail || audit)) content = <AuditSheetPage api={api} key={current.detail || audit?.id}
+    auditId={(current.detail || audit?.id)!} user={user} onChanged={() => { refreshAudits(); }} />;
   else if (current.page === 'usuarios' && user?.is_admin) content = <UsersPage api={api} currentUser={user} />;
   else if (!audit) content = <><Heading title="Panel de control" />
     <Message kind={auditError ? 'error' : 'info'} value={auditError || (user ? 'Cree o seleccione una auditoría para comenzar.' : 'Cargando auditorías…')} /></>;
@@ -168,7 +172,7 @@ function App() {
           aria-current={current.page === key ? 'page' : undefined} key={key} href={`#/${key}`}><Icon size={18} strokeWidth={1.75} /><span>{label}</span></a>)}
       </div>)}</nav>
       <div className="sidebar-footer"><div className="avatar">{user?.name.split(' ').map((part) => part[0]).slice(0, 2).join('') || 'S'}</div>
-        <div><strong>{user?.name || 'Sesión'}</strong><span>{audit?.role === 'jefe' ? 'Jefatura de comisión' : 'Integrante'}{user?.is_admin ? ' · Admin' : ''}</span></div>
+        <div><strong>{user?.name || 'Sesión'}</strong><span>{audit?.role ? ROLE_LABELS[audit.role] : 'Sin auditoría'}{user?.is_admin ? ' · Admin' : ''}</span></div>
         <button className="icon-button" title="Cambiar contraseña" aria-label="Cambiar contraseña" onClick={() => setPasswordDialog(true)}><KeyRound size={17} /></button>
         <button className="icon-button" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={logout}><LogOut size={17} /></button></div>
     </aside>
@@ -180,9 +184,9 @@ function App() {
           {health?.demo && <span className="demo-pill"><span /> Modo demo</span>}</div>
       </header>
       {audit && <div className="audit-bar"><div className="audit-info"><span className="audit-icon"><Building2 size={20} /></span><div><span>Auditoría activa</span><strong>{audit.name}</strong></div></div>
-        <div className="audit-meta"><span>{audit.code}</span><span>{audit.period}</span><span className="audit-stage"><span />{audit.stage}</span></div>
+        <div className="audit-meta"><span>{audit.code}</span><span>{audit.period}</span><a className="audit-stage" href="#/ficha"><span />{audit.stage_label}</a></div>
         <label className="audit-switch"><span className="sr-only">Cambiar auditoría activa</span><select value={audit.id} onChange={(event) => selectAudit(event.target.value)}>
-          {audits.map((entry) => <option value={entry.id} key={entry.id}>{entry.code} · {entry.name}</option>)}</select><ChevronDown size={16} /></label>
+          {workable.map((entry) => <option value={entry.id} key={entry.id}>{entry.code} · {entry.name}</option>)}</select><ChevronDown size={16} /></label>
       </div>}
       <main className="main-content">{content}</main>
       {passwordDialog && <Modal title="Cambiar contraseña" close={() => setPasswordDialog(false)}>

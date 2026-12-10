@@ -9,13 +9,14 @@ from sqlalchemy import func, select, update
 from . import models as m, schemas as s
 from .config import AUTH_MODE, LOCKOUT_MINUTES, MAX_FAILED_LOGINS, Session
 from .security import (
-    Account, administrator, check_password_policy, client_ip, login_limiter, needs_rehash, password_hash,
+    Account, account, administrator, check_password_policy, client_ip, login_limiter, needs_rehash, password_hash,
     pending_account, security_event, session, temporary_password, token, verify_password,
 )
 
 router = APIRouter(prefix="/api/v1")
 DUMMY_PASSWORD_HASH = password_hash("usuario-inexistente")
 Admin = Annotated[Account, Depends(administrator)]
+Person = Annotated[Account, Depends(account)]
 Pending = Annotated[Account, Depends(pending_account)]
 
 
@@ -99,6 +100,21 @@ def logout(person: Pending, request: Request, db=Depends(session)):
 
 
 # --- Administración de cuentas ---------------------------------------------------------------
+def cgr_taken(db, code, excluding=None):
+    query = select(m.User.id).where(func.upper(m.User.cgr_code) == code.upper())
+    if excluding:
+        query = query.where(m.User.id != excluding)
+    return db.scalar(query) is not None
+
+
+@router.get("/people")
+def people(person: Person, db=Depends(session)):
+    """Personas habilitadas para conformar comisiones (sin datos personales)."""
+    records = db.scalars(select(m.User).where(m.User.active, m.User.cgr_code.is_not(None)).order_by(m.User.name))
+    return [{"id": user.id, "name": user.name, "email": user.email, "cgr_code": user.cgr_code, "career": user.career}
+            for user in records]
+
+
 @router.get("/admin/users")
 def users(admin: Admin, db=Depends(session)):
     # Las membresías están protegidas por RLS por auditoría; aquí solo se exponen datos de cuenta.
@@ -113,8 +129,11 @@ def create_user(data: s.UserInput, admin: Admin, request: Request, db=Depends(se
     temporary = data.password or temporary_password()
     if data.password:
         check_password_policy(data.password, email, data.name)
+    person = data.model_dump(include={"cgr_code", "career", "birth_date", "phone"})
+    if person["cgr_code"] and cgr_taken(db, person["cgr_code"]):
+        raise HTTPException(409, "Ya existe una persona con ese código CGR.")
     user = m.User(email=email, name=data.name, is_admin=data.is_admin, password_hash=password_hash(temporary),
-                  must_change_password=True)
+                  must_change_password=True, **person)
     db.add(user)
     db.flush()
     security_event(db, "cuenta_creada", user.id, email, client_ip(request), by=admin.id, is_admin=data.is_admin)
@@ -126,15 +145,22 @@ def update_user(user_id: str, data: s.UserEdit, admin: Admin, request: Request, 
     user = db.scalar(select(m.User).where(m.User.id == user_id).with_for_update())
     if user is None:
         raise HTTPException(404, "La cuenta no existe.")
-    if user.id == admin.id and (not data.active or not data.is_admin):
+    values = data.model_dump(exclude_unset=True)
+    for key in ("name", "is_admin", "active"):
+        if values.get(key, "") is None:
+            values.pop(key)
+    active, is_admin = values.get("active", user.active), values.get("is_admin", user.is_admin)
+    if values.get("cgr_code") and cgr_taken(db, values["cgr_code"], user.id):
+        raise HTTPException(409, "Ya existe una persona con ese código CGR.")
+    if user.id == admin.id and (not active or not is_admin):
         raise HTTPException(422, "No puede desactivar su propia cuenta ni retirar su propio rol de administración.")
-    if user.is_admin and not data.is_admin or user.active and not data.active:
+    if user.is_admin and not is_admin or user.active and not active:
         remaining = db.scalar(select(func.count()).select_from(m.User).where(
             m.User.is_admin, m.User.active, m.User.id != user.id,
         ))
         if user.is_admin and remaining == 0:
             raise HTTPException(422, "Debe existir al menos otra cuenta de administración activa.")
-    changes = {key: value for key, value in data.model_dump().items() if getattr(user, key) != value}
+    changes = {key: value for key, value in values.items() if getattr(user, key) != value}
     for key, value in changes.items():
         setattr(user, key, value)
     if "active" in changes or "is_admin" in changes:

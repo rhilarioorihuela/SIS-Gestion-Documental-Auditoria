@@ -49,9 +49,24 @@ def context(tmp_path_factory):
         other = API(client, "integrante@sigeda.demo")
         assert chief.call("GET", "/health")["status"] == "ok"
         audit = chief.call("POST", "/audits", 201, json={
-            "code": f"QA-{uuid4().hex[:8]}", "name": "Prueba automatizada", "entity": "Entidad ficticia", "period": "2026",
+            "name": "Prueba automatizada", "entity": "Entidad ficticia", "period": "2026", "commission": commission(chief),
         })
         yield chief, other, f"/audits/{audit['id']}", files
+
+
+def person(chief, name="Integrante de Prueba"):
+    code = f"QA-{uuid4().hex[:8]}"
+    created = chief.call("POST", "/admin/users", 201, json={
+        "email": f"{code.lower()}@entidad.test", "name": name, "cgr_code": code, "career": "Ingeniería",
+        "phone": "999 888 777",
+    })
+    return created["user"]["id"]
+
+
+def commission(chief, members=None):
+    people = {entry["email"]: entry["id"] for entry in chief.call("GET", "/people")}
+    return {"supervisor_id": people["supervisor@sigeda.demo"], "chief_id": people["jefe@sigeda.demo"],
+            "member_ids": members or [person(chief)]}
 
 
 def test_isolation(context):
@@ -123,7 +138,7 @@ def test_imports(context):
 def test_accounts(context):
     chief, other, _, _ = context
     client = chief.client
-    other.call("POST", "/audits", 403, json={"code": "X-1", "name": "No", "entity": "No", "period": "2026"})
+    other.call("POST", "/audits", 403, json={"name": "No", "entity": "No", "period": "2026", "commission": commission(chief)})
     other.call("GET", "/admin/users", 403)
     email = f"qa-{uuid4().hex[:8]}@entidad.test"
     created = chief.call("POST", "/admin/users", 201, json={"email": email, "name": "Cuenta de Prueba"})
@@ -242,3 +257,63 @@ def test_vertical_documentary_workflow(context):
     other.call("GET", f"{base}/documents/{source_id}/source", 404)
     matrix_file = user.call("GET", f"{base}/exports/matriz", raw=True)
     assert load_workbook(BytesIO(matrix_file), read_only=True).active.max_row == 34
+
+
+def test_lifecycle(context):
+    chief, other, _, _ = context
+    client = chief.client
+    member = person(chief)
+    audit = chief.call("POST", "/audits", 201, json={
+        "name": "Materia tentativa", "entity": "Entidad ficticia", "period": "2024-2025",
+        "commission": commission(chief, [member]),
+    })
+    year = str(date.today().year)
+    assert audit["code"].startswith(f"ADE-{year}-") and audit["stage"] == "por_iniciar" and audit["role"] == "jefe"
+    following = chief.call("POST", "/audits", 201, json={
+        "name": "Otra materia", "entity": "Entidad ficticia", "period": "2025", "commission": commission(chief, [member]),
+    })
+    assert int(following["code"].rsplit("-", 1)[1]) == int(audit["code"].rsplit("-", 1)[1]) + 1
+    base = f"/audits/{audit['id']}"
+    roster = chief.call("GET", f"{base}/members")
+    assert [entry["role"] for entry in roster] == ["supervisor", "jefe", "integrante"]
+    assert any(entry.get("phone") == "999 888 777" for entry in roster)
+    # Comisión inválida: persona repetida o sin integrantes.
+    invalid = commission(chief, [member])
+    chief.call("PUT", f"{base}/commission", 422, json={**invalid, "member_ids": [invalid["chief_id"]]})
+    chief.call("PUT", f"{base}/commission", 422, json={**invalid, "member_ids": []})
+    # Supervisión: solo consulta.
+    supervisor = API(client, "supervisor@sigeda.demo")
+    assert supervisor.call("GET", f"{base}/overview")["audit"]["stage"] == "por_iniciar"
+    supervisor.call("POST", f"{base}/correspondence", 403, json={
+        "kind": "Oficio", "entity": "Entidad ficticia", "subject": "No permitido",
+    })
+    supervisor.call("POST", f"{base}/stage/start", 403)
+    other.call("GET", f"{base}/overview", 404)
+    # Etapas en orden y solo hacia adelante.
+    chief.call("POST", f"{base}/stage/close", 409, json={"number": "X", "approved_on": "2026-03-01"})
+    chief.call("PUT", base, 422, json={"entity": "Entidad ficticia", "name": "Materia definida", "period": "2024-2025",
+                                       "os_part1": "OS-1", "os_part2": "OS-2"})
+    chief.call("PUT", base, json={"entity": "Entidad ficticia", "name": "Materia definida", "period": "2024-2025", "os_part1": "OS-1"})
+    assert chief.call("POST", f"{base}/stage/start")["audit"]["stage"] == "planeamiento"
+    chief.call("POST", f"{base}/stage/start", 409)
+    chief.call("POST", f"{base}/stage/close", 422, json={"approved_on": "2026-03-01"})
+    chief.call("POST", f"{base}/stage/close", 422, json={"number": "EP-01", "approved_on": "2026-03-01"})
+    second = person(chief, "Integrante Parte Dos")
+    view = chief.call("POST", f"{base}/stage/close", json={
+        "number": "EP-01", "approved_on": "2026-03-01", "commission": commission(chief, [member, second]),
+    })
+    assert view["audit"]["stage"] == "planificacion" and view["audit"]["part"] == 2
+    assert {entry["part"] for entry in view["commission"]} == {1, 2}
+    assert len([entry for entry in view["commission"] if entry["part"] == 2]) == 4
+    estudio = next(stage for stage in view["stages"] if stage["id"] == "planeamiento")
+    assert estudio["status"] == "completada" and estudio["milestone"]["number"] == "EP-01"
+    chief.call("PUT", f"{base}/milestones/planeamiento", 422, json={"notified_on": "2026-02-01"})
+    chief.call("PUT", f"{base}/milestones/planeamiento", json={"notified_on": "2026-03-03"})
+    for stage, number in (("planificacion", "PLAN-01"), ("ejecucion", None), ("elaboracion_informe", "INF-01")):
+        payload = {"approved_on": "2026-06-01"} | ({"number": number} if number else {})
+        view = chief.call("POST", f"{base}/stage/close", json=payload)
+    assert view["audit"]["stage"] == "concluida"
+    chief.call("POST", f"{base}/stage/close", 409, json={"number": "X", "approved_on": "2026-07-01"})
+    chief.call("POST", f"{base}/correspondence", 201, json={
+        "kind": "Oficio", "entity": "Entidad ficticia", "subject": "Absolución de consulta posterior al informe",
+    })

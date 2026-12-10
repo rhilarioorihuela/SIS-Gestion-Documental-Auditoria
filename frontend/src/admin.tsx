@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import type { Audit, Client, ImportBatch, ImportRow, Member, SecurityEvent, Settings, User } from './api';
 import { json } from './api';
 import type { PageContext } from './pages';
+import { NewAuditDialog, ROLE_LABELS } from './lifecycle';
 import { DownloadButton } from './repository';
 import { Badge, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, list, nullable, value } from './ui';
 
@@ -35,27 +36,25 @@ export function ChangePassword({ api, forced, onChanged, close }: {
   </Form>;
 }
 
-export function AuditsPage({ api, audits, refreshAudits, selectAudit, isAdmin }: {
-  api: Client; audits: Audit[]; refreshAudits: () => Promise<void>; selectAudit: (id: string) => void; isAdmin: boolean;
+export function AuditsPage({ api, audits, refreshAudits, selectAudit, user }: {
+  api: Client; audits: Audit[]; refreshAudits: () => Promise<void>; selectAudit: (id: string) => void; user?: User;
 }) {
   const [create, setCreate] = useState(false);
   const close = useCallback(() => setCreate(false), []);
-  return <><Heading title="Auditorías" subtitle="Selecciona el espacio de trabajo de tu comisión."
-    actions={isAdmin && <button className="button primary" onClick={() => setCreate(true)}><Plus size={17} />Nueva auditoría</button>} />
-    {!audits.length && <Message kind="info" value={isAdmin ? 'Cree la primera auditoría y agregue a la comisión desde Configuración.' : 'Aún no integra ninguna auditoría. Solicite su incorporación a la jefatura de comisión.'} />}
+  return <><Heading title="Auditorías de desempeño" subtitle="Cada auditoría tiene su código ADE, su comisión y avanza por etapas."
+    actions={<button className="button primary" onClick={() => setCreate(true)}><Plus size={17} />Nueva auditoría</button>} />
+    {!audits.length && <Message kind="info" value="Aún no integra ninguna auditoría. Registre una nueva como jefe de comisión o solicite su incorporación." />}
     <div className="audit-cards">{audits.map((audit) => <article className="card audit-card" key={audit.id}>
       <header><span className="audit-icon"><Building2 size={20} /></span><Badge value={audit.stage} /></header>
-      <span className="muted">{audit.code} · {audit.period}</span><h2>{audit.name}</h2><p>{audit.entity}</p>
-      <button className="button secondary" onClick={() => selectAudit(audit.id)}>Seleccionar auditoría <ArrowRight size={16} /></button>
+      <span className="muted">{audit.code} · {audit.period} · {ROLE_LABELS[audit.role || 'admin']}</span><h2>{audit.name}</h2><p>{audit.entity}</p>
+      <div className="row-actions">
+        {audit.role && <button className="button secondary" onClick={() => selectAudit(audit.id)}>Trabajar en esta auditoría <ArrowRight size={16} /></button>}
+        <a className="button secondary" href={`#/ficha/${audit.id}`}>Ficha y etapas</a>
+      </div>
     </article>)}</div>
-    {create && <Modal title="Nueva auditoría" close={close}><Form close={close} onSave={async (form) => {
-      const audit = await api<Audit>('/audits', json('POST', { code: value(form, 'code'), name: value(form, 'name'), entity: value(form, 'entity'), period: value(form, 'period') }));
-      await refreshAudits(); close(); selectAudit(audit.id);
-    }}>
-      <div className="form-grid"><Field label="Código"><input name="code" required maxLength={40} /></Field><Field label="Periodo"><input name="period" required maxLength={60} /></Field></div>
-      <Field label="Nombre de la auditoría"><input name="name" required maxLength={250} /></Field>
-      <Field label="Entidad auditada"><input name="entity" required maxLength={250} /></Field>
-    </Form></Modal>}
+    {create && <NewAuditDialog api={api} user={user} close={close} onCreated={async (audit) => {
+      await refreshAudits(); close(); location.hash = `/ficha/${audit.id}`;
+    }} />}
   </>;
 }
 
@@ -68,16 +67,19 @@ function SecretNotice({ email, secret, close }: { email: string; secret: string;
 }
 
 export function UsersPage({ api, currentUser }: { api: Client; currentUser?: User }) {
-  const [create, setCreate] = useState(false);
+  const [editing, setEditing] = useState<User | 'new'>();
   const [secret, setSecret] = useState<{ email: string; secret: string }>();
   const [error, setError] = useState('');
-  const close = useCallback(() => setCreate(false), []);
-  return <><Heading title="Usuarios" subtitle="Altas, bajas y restablecimiento de contraseñas. Las membresías se asignan en cada auditoría."
-    actions={<button className="button primary" onClick={() => setCreate(true)}><UserPlus size={17} />Nueva cuenta</button>} />
+  const close = useCallback(() => setEditing(undefined), []);
+  return <><Heading title="Usuarios y personas" subtitle="Registro de las personas que integran comisiones y de sus cuentas de acceso."
+    actions={<button className="button primary" onClick={() => setEditing('new')}><UserPlus size={17} />Nueva persona</button>} />
     {error && <Message value={error} />}
     <Remote<User[]> api={api} path="/admin/users">{(users, refresh) => <>
-      <section className="card"><Table pageSize={15} headings={['Nombre', 'Correo', 'Rol', 'Estado', 'Último ingreso', 'Acciones']} rows={users.map((user) => [
-        <strong>{user.name}</strong>, user.email, user.is_admin ? 'Administración' : 'Usuario',
+      <section className="card"><Table pageSize={15} headings={['Nombres y apellidos', 'Código CGR · carrera', 'Correo', 'Cuenta', 'Estado', 'Último ingreso', 'Acciones']} rows={users.map((user) => [
+        <div className="stack-sm"><strong>{user.name}</strong>
+          <button className="link-button" onClick={() => setEditing(user)}>Editar datos</button></div>,
+        user.cgr_code ? `${user.cgr_code} · ${user.career || '—'}` : <span className="muted">Sin código CGR</span>,
+        user.email, user.is_admin ? 'Administración' : 'Usuario',
         <div className="stack-sm"><Badge value={user.active ? 'activa' : 'inactiva'} />{user.must_change_password && <Badge value="pendiente" />}</div>,
         displayDate(user.last_login),
         user.id === currentUser?.id ? <span className="muted">Su cuenta</span> : <div className="row-actions">
@@ -100,16 +102,31 @@ export function UsersPage({ api, currentUser }: { api: Client; currentUser?: Use
           }}>{user.is_admin ? 'Quitar administración' : 'Dar administración'}</button>
         </div>,
       ])} /></section>
-      {create && <Modal title="Nueva cuenta" close={close}><Form close={close} label="Crear cuenta" onSave={async (form) => {
-        const result = await api<{ user: User; temporary_password: string }>('/admin/users', json('POST', {
-          email: value(form, 'email'), name: value(form, 'name'), is_admin: form.get('is_admin') === 'on',
-        }));
-        close(); refresh(); setSecret({ email: result.user.email, secret: result.temporary_password });
-      }}>
-        <Field label="Correo institucional"><input name="email" type="email" required maxLength={250} /></Field>
-        <Field label="Nombre completo"><input name="name" required minLength={3} maxLength={150} /></Field>
-        <label className="check-field"><input type="checkbox" name="is_admin" /> Cuenta de administración (crea auditorías y gestiona cuentas)</label>
-      </Form></Modal>}
+      {editing && <Modal title={editing === 'new' ? 'Nueva persona' : `Datos de ${editing.name}`} close={close}>
+        <Form close={close} label={editing === 'new' ? 'Crear persona y cuenta' : 'Guardar'} onSave={async (form) => {
+          const person = {
+            name: value(form, 'name'), cgr_code: nullable(form, 'cgr_code'), career: nullable(form, 'career'),
+            birth_date: nullable(form, 'birth_date'), phone: nullable(form, 'phone'),
+          };
+          if (editing === 'new') {
+            const result = await api<{ user: User; temporary_password: string }>('/admin/users', json('POST', {
+              ...person, email: value(form, 'email'), is_admin: form.get('is_admin') === 'on',
+            }));
+            setSecret({ email: result.user.email, secret: result.temporary_password });
+          } else await api(`/admin/users/${editing.id}`, json('PUT', person));
+          close(); refresh();
+        }}>
+          {editing === 'new' && <Field label="Correo institucional (usuario de ingreso)"><input name="email" type="email" required maxLength={250} /></Field>}
+          <Field label="Nombres y apellidos completos"><input name="name" required minLength={3} maxLength={150} defaultValue={editing === 'new' ? '' : editing.name} /></Field>
+          <div className="form-grid">
+            <Field label="Código CGR"><input name="cgr_code" maxLength={30} defaultValue={editing === 'new' ? '' : editing.cgr_code || ''} /></Field>
+            <Field label="Carrera profesional"><input name="career" maxLength={150} defaultValue={editing === 'new' ? '' : editing.career || ''} /></Field>
+            <Field label="Fecha de nacimiento (opcional)"><input name="birth_date" type="date" defaultValue={editing === 'new' ? '' : editing.birth_date || ''} /></Field>
+            <Field label="Celular (opcional)"><input name="phone" maxLength={30} defaultValue={editing === 'new' ? '' : editing.phone || ''} /></Field>
+          </div>
+          <p className="muted">El código CGR y la carrera son obligatorios para integrar una comisión. La fecha de nacimiento y el celular solo los ven la jefatura, la supervisión y la administración.</p>
+          {editing === 'new' && <label className="check-field"><input type="checkbox" name="is_admin" /> Cuenta de administración (gestiona personas y auditorías)</label>}
+        </Form></Modal>}
     </>}</Remote>
     <Remote<SecurityEvent[]> api={api} path="/admin/security-events?limit=100">{(events) => <section className="card">
       <header className="card-header"><div><h2>Eventos de seguridad</h2><p>Ingresos, bloqueos y cambios de cuentas</p></div></header>
@@ -122,13 +139,9 @@ export function UsersPage({ api, currentUser }: { api: Client; currentUser?: Use
 }
 
 export function SettingsPage({ api, base }: PageContext) {
-  const [member, setMember] = useState(false);
   const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-  const close = useCallback(() => setMember(false), []);
-  return <><Heading title="Configuración" subtitle="Calendario, integrantes e integraciones de esta auditoría." />
+  return <><Heading title="Configuración" subtitle="Calendario de plazos e integraciones de esta auditoría." />
     {notice && <Message kind="info" value={notice} />}
-    {error && <Message value={error} />}
     <Remote<Settings> api={api} path={`${base}/settings`}>{(settings, refresh) => <>
       <div className="detail-grid">
         <section className="card"><header className="card-header"><div><h2>Calendario de plazos</h2><p>Versión {settings.calendar_version} · America/Lima</p></div></header>
@@ -146,32 +159,9 @@ export function SettingsPage({ api, base }: PageContext) {
           <div><dt>Inicio de sesión</dt><dd>{settings.auth_mode === 'local' ? 'Cuentas locales administradas' : settings.auth_mode === 'demo' ? 'Demostración' : 'Institucional (OIDC)'}</dd></div>
         </dl></section>
       </div>
-      <Remote<Member[]> api={api} path={`${base}/members`}>{(members, update) => {
-        const act = async (action: () => Promise<unknown>) => {
-          setError('');
-          try { await action(); update(); } catch (reason) { setError((reason as Error).message); }
-        };
-        return <section className="card">
-          <header className="card-header"><div><h2>Integrantes de comisión</h2><p>Todos los integrantes acceden a toda la documentación de esta auditoría.</p></div>
-            {settings.role === 'jefe' && <button className="button secondary compact" onClick={() => setMember(true)}><Plus size={16} />Agregar integrante</button>}</header>
-          <Table headings={['Nombre', 'Correo', 'Rol', 'Acciones']} rows={members.map((person) => [
-            <div className="stack-sm">{person.name}{!person.active && <Badge value="inactiva" />}</div>, person.email,
-            person.role === 'jefe' ? 'Jefatura' : 'Integrante',
-            settings.role === 'jefe' ? <div className="row-actions">
-              <button className="link-button" onClick={() => act(() => api(`${base}/members/${person.id}`, json('PUT', { role: person.role === 'jefe' ? 'integrante' : 'jefe' })))}>
-                {person.role === 'jefe' ? 'Pasar a integrante' : 'Pasar a jefatura'}</button>
-              <button className="link-button" onClick={() => { if (confirm(`¿Retirar a ${person.name} de esta auditoría?`)) act(() => api(`${base}/members/${person.id}`, { method: 'DELETE' })); }}>Retirar</button>
-            </div> : '—',
-          ])} />
-          {member && <Modal title="Agregar integrante" close={close}><Form close={close} onSave={async (form) => {
-            await api(`${base}/members`, json('POST', { email: value(form, 'email'), role: value(form, 'role') })); close(); update();
-          }}>
-            <Field label="Correo de una cuenta existente"><input name="email" type="email" required /></Field>
-            <Field label="Rol"><select name="role"><option value="integrante">Integrante</option><option value="jefe">Jefatura</option></select></Field>
-            <p className="muted">Si la persona aún no tiene cuenta, solicite el alta a la administración del sistema.</p>
-          </Form></Modal>}
-        </section>;
-      }}</Remote>
+      <section className="card"><header className="card-header"><div><h2>Comisión y etapas</h2>
+        <p>La comisión, las órdenes de servicio y los entregables de cada etapa se gestionan en la ficha de la auditoría.</p></div>
+        <a className="button secondary compact" href="#/ficha">Abrir ficha</a></header></section>
     </>}</Remote>
   </>;
 }

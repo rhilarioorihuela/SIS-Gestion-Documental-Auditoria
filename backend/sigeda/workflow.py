@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select, update
 
 from . import models as m, schemas as s
-from .security import Account, Scope, account, authorized, current_user, session, set_scope
+from .security import Account, Scope, account, authorized, current_user
 
 api = APIRouter(prefix="/api/v1")
 audits = APIRouter(prefix="/api/v1/audits/{audit_id}")
@@ -60,43 +60,6 @@ def today():
 
 
 # --- Auditorías y membresías ------------------------------------------------------------------
-@api.get("/audits")
-def list_audits(user_id: UserId, db=Depends(session)):
-    set_scope(db, "user_id", user_id)
-    records = db.execute(
-        select(m.Audit, m.Member.role).join(m.Member, m.Member.audit_id == m.Audit.id)
-        .where(m.Member.user_id == user_id).order_by(m.Audit.code)
-    )
-    return [{**row(audit), "role": role} for audit, role in records]
-
-
-@api.post("/audits", status_code=201)
-def create_audit(data: s.AuditInput, person: Person, db=Depends(session)):
-    if not person.is_admin:
-        raise HTTPException(403, "Solo una cuenta de administración puede crear auditorías.")
-    audit_id = m.identity()
-    set_scope(db, "user_id", person.id)
-    set_scope(db, "audit_id", audit_id)
-    audit = m.Audit(id=audit_id, **data.model_dump())
-    db.add(audit)
-    db.flush()
-    ctx = Scope(db, audit_id, person.id, "jefe")
-    ctx.add(m.Member, user_id=person.id, role="jefe")
-    ctx.add(m.Settings)
-    log(ctx, "auditoria_creada", audit_id)
-    return {**row(audit), "role": "jefe"}
-
-
-@audits.put("")
-def edit_audit(data: s.AuditEdit, ctx: Access):
-    ctx.require_chief()
-    audit = ctx.db.get(m.Audit, ctx.audit_id)
-    for key, value in data.model_dump().items():
-        setattr(audit, key, value)
-    log(ctx, "auditoria_editada", ctx.audit_id)
-    return {**row(audit), "role": ctx.role}
-
-
 @audits.get("/settings")
 def get_settings(ctx: Access):
     from .config import AUTH_MODE
@@ -120,50 +83,14 @@ def calendar(data: s.CalendarInput, ctx: Access):
 
 @audits.get("/members")
 def members(ctx: Access):
-    query = select(m.Member, m.User.name, m.User.email, m.User.active).join(m.User, m.User.id == m.Member.user_id)
-    return [{**row(member), "name": name, "email": email, "active": active}
-            for member, name, email, active in ctx.db.execute(
-                query.where(m.Member.audit_id == ctx.audit_id).order_by(m.User.name)
-            )]
-
-
-@audits.post("/members", status_code=201)
-def add_member(data: s.MemberInput, ctx: Access):
-    ctx.require_chief()
-    person = ctx.db.scalar(select(m.User).where(m.User.email == data.email.lower(), m.User.active))
-    if person is None:
-        raise HTTPException(404, "No existe una cuenta activa con ese correo. Solicite el alta a la administración.")
-    member = ctx.add(m.Member, user_id=person.id, role=data.role)
-    log(ctx, "miembro_agregado", member.id, user_id=person.id, role=data.role)
-    return row(member)
-
-
-def chiefs(ctx, excluding):
-    return ctx.db.scalar(select(func.count()).select_from(m.Member).where(
-        m.Member.audit_id == ctx.audit_id, m.Member.role == "jefe", m.Member.id != excluding,
-    ))
-
-
-@audits.put("/members/{member_id}")
-def edit_member(member_id: str, data: s.MemberEdit, ctx: Access):
-    ctx.require_chief()
-    member = ctx.get(m.Member, member_id)
-    if member.role == "jefe" and data.role != "jefe" and not chiefs(ctx, member.id):
-        raise HTTPException(422, "La auditoría debe conservar al menos una jefatura.")
-    member.role = data.role
-    log(ctx, "miembro_editado", member.id, role=data.role)
-    return row(member)
-
-
-@audits.delete("/members/{member_id}")
-def remove_member(member_id: str, ctx: Access):
-    ctx.require_chief()
-    member = ctx.get(m.Member, member_id)
-    if member.role == "jefe" and not chiefs(ctx, member.id):
-        raise HTTPException(422, "La auditoría debe conservar al menos una jefatura.")
-    log(ctx, "miembro_retirado", member.id, user_id=member.user_id)
-    ctx.db.delete(member)
-    return {"status": "ok"}
+    """Comisión vigente. Los datos personales solo se muestran a jefatura y supervisión."""
+    private = ctx.role in ("jefe", "supervisor")
+    order = {role: index for index, role in enumerate(m.ROLES)}
+    query = select(m.Member, m.User).join(m.User, m.User.id == m.Member.user_id).where(m.Member.audit_id == ctx.audit_id)
+    records = [{**row(member), "name": user.name, "email": user.email, "active": user.active, "cgr_code": user.cgr_code,
+                "career": user.career, **({"birth_date": user.birth_date, "phone": user.phone} if private else {})}
+               for member, user in ctx.db.execute(query)]
+    return sorted(records, key=lambda entry: (order.get(entry["role"], 9), entry["name"]))
 
 
 @audits.get("/activity")

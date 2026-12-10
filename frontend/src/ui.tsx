@@ -28,6 +28,8 @@ const states: Record<string, [string, string]> = {
   importada: ['Importada · sin verificar', 'violet'], historico: ['Histórico · sin original', 'slate'],
   'RESPUESTA-IDENTIFICADA': ['Hist.: respuesta identificada', 'teal'], 'RESPUESTA-PARCIAL': ['Hist.: respuesta parcial', 'amber'],
   'SIN-RESPUESTA': ['Hist.: sin respuesta', 'rose'], activa: ['Activa', 'green'], inactiva: ['Inactiva', 'slate'],
+  por_iniciar: ['Por iniciar', 'slate'], planeamiento: ['Planeamiento', 'blue'], planificacion: ['Planificación', 'blue'],
+  ejecucion: ['Ejecución', 'teal'], elaboracion_informe: ['Elaboración de Informe', 'violet'], concluida: ['Concluida', 'green'],
 };
 
 export function Badge({ value }: { value: string }) {

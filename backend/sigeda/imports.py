@@ -21,7 +21,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import File, HTTPException, UploadFile
 from openpyxl import load_workbook
-from sqlalchemy import func, select
+from sqlalchemy import func
 from zipfile import BadZipFile, ZipFile
 
 from . import models as m
@@ -29,7 +29,7 @@ from .extraction import MAX_ARCHIVE_TOTAL, archive_name
 from .documents import spreadsheet
 from .schemas import ImportProposal
 from .storage import lock_key
-from .workflow import Access, apply_due, audits, listing, log, row, settings
+from .workflow import Access, apply_due, audits, listing, log, row
 
 LIMA = ZoneInfo("America/Lima")
 HEADERS = {

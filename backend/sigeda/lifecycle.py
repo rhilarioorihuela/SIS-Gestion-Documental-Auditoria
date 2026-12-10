@@ -1,0 +1,235 @@
+"""Ciclo de la auditoría de desempeño: idea, comisión, código ADE, etapas y entregables."""
+
+from datetime import date
+from typing import Annotated
+
+from fastapi import Depends, HTTPException
+from pydantic import Field
+from sqlalchemy import delete, select, text
+
+from . import models as m, schemas as s
+from .security import Account, Scope, account, managed, session, set_scope, viewer
+from .workflow import Access, api, audits, log, row
+
+Person = Annotated[Account, Depends(account)]
+Manager = Annotated[Scope, Depends(managed)]
+Viewer = Annotated[Scope, Depends(viewer)]
+
+
+# --- Comisión ----------------------------------------------------------------------------------
+def commission_roles(data: s.Commission):
+    roles = [(str(data.supervisor_id), "supervisor"), (str(data.chief_id), "jefe")]
+    roles += [(str(member), "integrante") for member in data.member_ids]
+    people = [person for person, _ in roles]
+    if len(set(people)) != len(people):
+        raise HTTPException(422, "Una persona no puede ocupar dos posiciones en la misma comisión.")
+    return roles
+
+
+def validate_people(db, roles):
+    ids = [person for person, _ in roles]
+    found = {user.id: user for user in db.scalars(select(m.User).where(m.User.id.in_(ids)))}
+    for person, role in roles:
+        user = found.get(person)
+        if user is None or not user.active:
+            raise HTTPException(422, "Alguna persona seleccionada no existe o su cuenta está inactiva.")
+        if not user.cgr_code or not user.career:
+            raise HTTPException(422, f"Complete el código CGR y la carrera de {user.name} antes de incluirla en la comisión.")
+
+
+def snapshot(ctx, part, roles):
+    ctx.db.execute(delete(m.CommissionHistory).where(
+        m.CommissionHistory.audit_id == ctx.audit_id, m.CommissionHistory.part == part))
+    for person, role in roles:
+        ctx.add(m.CommissionHistory, part=part, user_id=person, role=role, recorded_by=ctx.user_id)
+
+
+def apply_commission(ctx, roles):
+    current = {member.user_id: member for member in ctx.db.scalars(ctx.query(m.Member))}
+    wanted = dict(roles)
+    for person, member in current.items():
+        if person not in wanted:
+            ctx.db.delete(member)
+        elif member.role != wanted[person]:
+            member.role = wanted[person]
+    ctx.db.flush()
+    for person, role in roles:
+        if person not in current:
+            ctx.add(m.Member, user_id=person, role=role)
+
+
+def commission_view(ctx, part=None):
+    query = (select(m.CommissionHistory, m.User.name, m.User.cgr_code)
+             .join(m.User, m.User.id == m.CommissionHistory.user_id)
+             .where(m.CommissionHistory.audit_id == ctx.audit_id))
+    if part:
+        query = query.where(m.CommissionHistory.part == part)
+    order = {role: index for index, role in enumerate(m.ROLES)}
+    records = [{"part": entry.part, "user_id": entry.user_id, "role": entry.role, "name": name, "cgr_code": code}
+               for entry, name, code in ctx.db.execute(query)]
+    return sorted(records, key=lambda entry: (entry["part"], order[entry["role"]], entry["name"]))
+
+
+def next_code(db, year):
+    last = db.execute(text("""
+        INSERT INTO audit_counters (year, last) VALUES (:year, 1)
+        ON CONFLICT (year) DO UPDATE SET last = audit_counters.last + 1 RETURNING last
+    """), {"year": year}).scalar_one()
+    return f"ADE-{year}-{last}"
+
+
+# --- Auditorías --------------------------------------------------------------------------------
+def audit_view(audit, role):
+    return {**row(audit), "role": role, "stage_label": m.STAGE_LABELS.get(audit.stage, audit.stage),
+            "part": m.stage_part(audit.stage)}
+
+
+@api.get("/audits")
+def list_audits(person: Person, db=Depends(session)):
+    set_scope(db, "user_id", person.id)
+    if person.is_admin:
+        set_scope(db, "is_admin", "true")
+    member = select(m.Member.audit_id, m.Member.role).where(m.Member.user_id == person.id).subquery()
+    query = select(m.Audit, member.c.role).outerjoin(member, member.c.audit_id == m.Audit.id)
+    if not person.is_admin:
+        query = query.where(member.c.role.is_not(None))
+    return [audit_view(audit, role) for audit, role in db.execute(query.order_by(m.Audit.created.desc()))]
+
+
+@api.post("/audits", status_code=201)
+def create_audit(data: s.AuditInput, person: Person, db=Depends(session)):
+    roles = commission_roles(data.commission)
+    if not person.is_admin and str(data.commission.chief_id) != person.id:
+        raise HTTPException(403, "Solo la administración o el propio jefe de comisión registran una auditoría.")
+    validate_people(db, roles)
+    audit_id = m.identity()
+    set_scope(db, "user_id", person.id)
+    set_scope(db, "audit_id", audit_id)
+    audit = m.Audit(id=audit_id, code=next_code(db, date.today().year), name=data.name, entity=data.entity,
+                    period=data.period, stage="por_iniciar", created_by=person.id)
+    db.add(audit)
+    db.flush()
+    ctx = Scope(db, audit_id, person.id, "admin" if person.is_admin else "jefe")
+    for user_id, role in roles:
+        ctx.add(m.Member, user_id=user_id, role=role)
+    snapshot(ctx, 1, roles)
+    ctx.add(m.Settings)
+    log(ctx, "auditoria_creada", audit_id, code=audit.code)
+    return audit_view(audit, "jefe" if str(data.commission.chief_id) == person.id else None)
+
+
+@audits.get("/overview")
+def overview(ctx: Viewer):
+    audit = ctx.db.get(m.Audit, ctx.audit_id)
+    milestones = {milestone.stage: row(milestone) for milestone in ctx.db.scalars(ctx.query(m.Milestone))}
+    stages = [{"id": stage, "label": m.STAGE_LABELS[stage], "part": m.stage_part(stage),
+               "deliverable": m.DELIVERABLES.get(stage), "milestone": milestones.get(stage),
+               "status": "completada" if m.STAGES.index(stage) < m.STAGES.index(audit.stage)
+               else "en_curso" if stage == audit.stage else "pendiente"} for stage in m.STAGES]
+    return {"audit": audit_view(audit, ctx.role), "stages": stages, "commission": commission_view(ctx)}
+
+
+@audits.put("")
+def edit_audit(data: s.AuditEdit, ctx: Manager):
+    audit = ctx.db.get(m.Audit, ctx.audit_id)
+    values = data.model_dump()
+    if values["os_part2"] and m.stage_part(audit.stage) == 1:
+        raise HTTPException(422, "La orden de servicio de la Parte 2 se registra desde la etapa de Planificación.")
+    for key, value in values.items():
+        setattr(audit, key, value)
+    log(ctx, "auditoria_editada", ctx.audit_id)
+    return audit_view(audit, ctx.role)
+
+
+@audits.put("/commission")
+def replace_commission(data: s.Commission, ctx: Manager):
+    roles = commission_roles(data)
+    validate_people(ctx.db, roles)
+    audit = ctx.db.get(m.Audit, ctx.audit_id)
+    if audit.stage == "concluida":
+        raise HTTPException(422, "La auditoría está concluida: su comisión ya no se modifica.")
+    apply_commission(ctx, roles)
+    snapshot(ctx, m.stage_part(audit.stage), roles)
+    log(ctx, "comision_actualizada", ctx.audit_id, part=m.stage_part(audit.stage))
+    return commission_view(ctx)
+
+
+# --- Etapas ------------------------------------------------------------------------------------
+class StageClose(s.Input):
+    number: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    approved_on: date
+    document_id: str | None = Field(default=None, max_length=36)
+    notified_on: date | None = None
+    notification_document_id: str | None = Field(default=None, max_length=36)
+    notes: str = Field(default="", max_length=3000)
+    commission: s.Commission | None = None  # Al pasar a la Parte 2: comisión confirmada o modificada.
+
+
+class MilestoneEdit(s.Input):
+    number: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    notified_on: date | None = None
+    notification_document_id: str | None = Field(default=None, max_length=36)
+    notes: str = Field(default="", max_length=3000)
+
+
+def check_document(ctx, document_id):
+    if document_id:
+        ctx.get(m.Document, document_id)
+
+
+@audits.post("/stage/start")
+def start_planning(ctx: Access):
+    ctx.require_chief()
+    audit = ctx.db.scalar(select(m.Audit).where(m.Audit.id == ctx.audit_id).with_for_update())
+    if audit.stage != "por_iniciar":
+        raise HTTPException(409, "La auditoría ya inició el Planeamiento.")
+    audit.stage = "planeamiento"
+    log(ctx, "etapa_iniciada", ctx.audit_id, stage="planeamiento")
+    return overview(ctx)
+
+
+@audits.post("/stage/close")
+def close_stage(data: StageClose, ctx: Access):
+    ctx.require_chief()
+    audit = ctx.db.scalar(select(m.Audit).where(m.Audit.id == ctx.audit_id).with_for_update())
+    stage = audit.stage
+    if stage not in m.DELIVERABLES:
+        raise HTTPException(409, "La etapa actual no se cierra con un entregable.")
+    if data.number is None and stage != "ejecucion":
+        raise HTTPException(422, f"Indique el número del {m.DELIVERABLES[stage]}.")
+    if data.notified_on and data.notified_on < data.approved_on:
+        raise HTTPException(422, "La notificación no puede ser anterior a la aprobación.")
+    check_document(ctx, data.document_id)
+    check_document(ctx, data.notification_document_id)
+    following = m.STAGES[m.STAGES.index(stage) + 1]
+    if m.stage_part(following) == 2 and m.stage_part(stage) == 1:
+        if data.commission is None:
+            raise HTTPException(422, "Confirme o modifique la comisión que continúa en la Parte 2.")
+        roles = commission_roles(data.commission)
+        validate_people(ctx.db, roles)
+        apply_commission(ctx, roles)
+        snapshot(ctx, 2, roles)
+    ctx.add(m.Milestone, stage=stage, deliverable=m.DELIVERABLES[stage], number=data.number,
+            approved_on=data.approved_on, document_id=data.document_id, notified_on=data.notified_on,
+            notification_document_id=data.notification_document_id, notes=data.notes, created_by=ctx.user_id)
+    audit.stage = following
+    log(ctx, "etapa_cerrada", ctx.audit_id, stage=stage, following=following)
+    if ctx.db.scalar(select(m.Member.id).where(m.Member.audit_id == ctx.audit_id, m.Member.user_id == ctx.user_id)) is None:
+        # Quien cerró la etapa dejó la comisión de la Parte 2: la respuesta se limita al resultado.
+        return {"stage": following}
+    return overview(ctx)
+
+
+@audits.put("/milestones/{stage}")
+def edit_milestone(stage: str, data: MilestoneEdit, ctx: Access):
+    ctx.require_chief()
+    milestone = ctx.db.scalar(ctx.query(m.Milestone).where(m.Milestone.stage == stage))
+    if milestone is None:
+        raise HTTPException(404, "Esa etapa aún no tiene entregable registrado.")
+    if data.notified_on and data.notified_on < milestone.approved_on:
+        raise HTTPException(422, "La notificación no puede ser anterior a la aprobación.")
+    check_document(ctx, data.notification_document_id)
+    for key, value in data.model_dump(exclude_unset=True).items():
+        setattr(milestone, key, value)
+    log(ctx, "entregable_actualizado", milestone.id, stage=stage)
+    return row(milestone)

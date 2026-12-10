@@ -30,6 +30,7 @@ def bootstrap():
             else:
                 # Instalaciones demo previas a 0.2: la jefatura sintética administra cuentas.
                 db.execute(update(m.User).where(m.User.email == "jefe@sigeda.demo").values(is_admin=True))
+            demo_lifecycle(db)
     else:
         with Session(engine) as db:
             demo = db.scalar(select(func.count()).select_from(m.User).where(m.User.email.like("%@sigeda.demo")))
@@ -39,6 +40,40 @@ def bootstrap():
         if not admins:
             print("No hay cuentas de administración. Ejecute: docker compose run --rm migrate "
                   "python -m sigeda.cli create-admin --email <correo> --name \"<nombre>\"")
+
+
+DEMO_PEOPLE = {
+    "jefe@sigeda.demo": ("CGR-DEMO-01", "Economía"),
+    "integrante@sigeda.demo": ("CGR-DEMO-02", "Contabilidad"),
+    "supervisor@sigeda.demo": ("CGR-DEMO-03", "Derecho"),
+}
+
+
+def demo_lifecycle(db):
+    """Datos sintéticos del ciclo de auditoría (idempotente): personas, supervisión y entregables."""
+    if db.scalar(select(m.User.id).where(m.User.email == "supervisor@sigeda.demo")) is None:
+        db.add(m.User(name="Rosa Paredes", email="supervisor@sigeda.demo", password_hash=password_hash("SigedaDemo2026!")))
+        db.flush()
+    for email, (code, career) in DEMO_PEOPLE.items():
+        db.execute(update(m.User).where(m.User.email == email, m.User.cgr_code.is_(None)).values(cgr_code=code, career=career))
+    pilot = db.scalar(select(m.Audit).where(m.Audit.code == "AUD-001"))
+    if pilot is None or db.scalar(select(m.Milestone.id).where(m.Milestone.audit_id == pilot.id)):
+        return
+    users = {user.email: user for user in db.scalars(select(m.User).where(m.User.email.in_(DEMO_PEOPLE)))}
+    ctx = Scope(db, pilot.id, users["jefe@sigeda.demo"].id, "jefe")
+    members = {member.user_id for member in db.scalars(ctx.query(m.Member))}
+    roles = [("supervisor@sigeda.demo", "supervisor"), ("jefe@sigeda.demo", "jefe"), ("integrante@sigeda.demo", "integrante")]
+    for email, role in roles:
+        if users[email].id not in members:
+            ctx.add(m.Member, user_id=users[email].id, role=role)
+        for part in (1, 2):
+            ctx.add(m.CommissionHistory, part=part, user_id=users[email].id, role=role)
+    pilot.stage, pilot.os_part1, pilot.os_part2 = "ejecucion", "OS-DEMO-0101", "OS-DEMO-0102"
+    start = today() - timedelta(days=90)
+    ctx.add(m.Milestone, stage="planeamiento", deliverable=m.DELIVERABLES["planeamiento"], number="EP-DEMO-001-2026",
+            approved_on=start, notified_on=start + timedelta(days=2))
+    ctx.add(m.Milestone, stage="planificacion", deliverable=m.DELIVERABLES["planificacion"], number="PLAN-DEMO-001-2026",
+            approved_on=start + timedelta(days=40))
 
 
 def seed(db):
