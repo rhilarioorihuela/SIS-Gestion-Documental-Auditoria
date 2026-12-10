@@ -148,6 +148,7 @@ export function RequestsPage(props: PageContext) {
 
 function RequestDetail(props: PageContext & { record: RequestRecord; refresh: () => void }) {
   const { api, base, record, refresh } = props;
+  const readOnly = props.audit?.role === 'supervisor';
   const [mode, setMode] = useState<'item' | 'notification' | 'extension' | 'attach'>();
   const [edit, setEdit] = useState<Item>();
   const close = useCallback(() => { setMode(undefined); setEdit(undefined); }, []);
@@ -163,8 +164,8 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
         <div><dt>Referencia del cargo</dt><dd>{record.notification?.reference || '—'}</dd></div>
         <div><dt>Plazo original</dt><dd>{displayDate(record.original_due)} · {record.business_days} días hábiles</dd></div>
         <div><dt>Vencimiento vigente</dt><dd>{displayDate(record.due)} <Badge value={record.deadline} /></dd></div>
-      </dl><div className="actions"><button className="button secondary compact" onClick={() => setMode('notification')}>{record.notification ? 'Editar cargo' : 'Registrar cargo'}</button>
-        <button className="button secondary compact" onClick={() => setMode('extension')}>Registrar ampliación</button></div>
+      </dl>{!readOnly && <div className="actions"><button className="button secondary compact" onClick={() => setMode('notification')}>{record.notification ? 'Editar cargo' : 'Registrar cargo'}</button>
+        <button className="button secondary compact" onClick={() => setMode('extension')}>Registrar ampliación</button></div>}
       </section>
       <section className="card detail-card"><h2>Respuestas y ampliaciones</h2>
         {record.responses?.length ? <ul className="detail-list">{record.responses.map((letter) => <li key={letter.id}><a href="#/recibida">{letterTitle(letter)}</a><span>{letter.subject}</span>
@@ -177,7 +178,7 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
     <section className="card"><header className="card-header"><div><h2>Numerales solicitados</h2><p>Texto literal y componentes documentales</p></div><a className="button secondary compact" href="#/matriz">Abrir matriz</a></header>
       <Table headings={['Numeral', 'Texto solicitado', 'Componentes', 'Acción']} rows={(record.items || []).map((item) => [
         <strong>{item.parent_id ? '↳ ' : ''}{item.numeral}</strong>, item.text, item.requirements.join(' · ') || '—',
-        <button className="link-button" onClick={() => { setEdit(item); setMode('item'); }}>Editar</button>,
+        readOnly ? '—' : <button className="link-button" onClick={() => { setEdit(item); setMode('item'); }}>Editar</button>,
       ])} />
     </section>
     {mode === 'attach' && <UploadDialog {...props} close={close} onUploaded={refresh} letter={record.letter.id} defaultGroup="02_REQUERIMIENTOS_INFORMACION" />}
@@ -242,7 +243,7 @@ export function MatrixPage(props: PageContext) {
             {entry.legacy_status && <Badge value={entry.legacy_status} />}</div>,
           [`${entry.evidence_count} confirmados`, entry.proposed_count ? `${entry.proposed_count} propuestos` : '',
             entry.imported_count ? `${entry.imported_count} importados sin verificar` : ''].filter(Boolean).join(' · '),
-          <button className="link-button" onClick={() => setActive(entry)}>Revisar</button>,
+          <button className="link-button" onClick={() => setActive(entry)}>{props.audit?.role === 'supervisor' ? 'Ver' : 'Revisar'}</button>,
         ])} />
       </section>
       {active && <EvidenceDialog {...props} active={active} close={close} onChange={refresh} />}
@@ -250,7 +251,8 @@ export function MatrixPage(props: PageContext) {
   </>;
 }
 
-function EvidenceDialog({ api, base, active, close, onChange }: PageContext & { active: MatrixRow; close: () => void; onChange: () => void }) {
+function EvidenceDialog({ api, base, audit, active, close, onChange }: PageContext & { active: MatrixRow; close: () => void; onChange: () => void }) {
+  const readOnly = audit?.role === 'supervisor';
   const [selected, setSelected] = useState('');
   const [edit, setEdit] = useState<Evidence>();
   const itemPath = `${base}/request-items/${active.id}`;
@@ -265,7 +267,7 @@ function EvidenceDialog({ api, base, active, close, onChange }: PageContext & { 
           {relation.justification && <p>{relation.justification}</p>}
           {relation.legacy_code && <p className="muted">{relation.legacy_code} · {relation.relation_type || 'Sin tipo'} · confianza {relation.confidence || '—'} · {relation.legacy_state}</p>}
         </div><Badge value={relation.state} />
-          <button className="link-button" onClick={() => setEdit(relation)}>Cambiar</button>
+          {!readOnly && <button className="link-button" onClick={() => setEdit(relation)}>Cambiar</button>}
         </div>)}
       </div>
       {edit && <Form onSave={async (form) => {
@@ -273,7 +275,7 @@ function EvidenceDialog({ api, base, active, close, onChange }: PageContext & { 
         setEdit(undefined); refresh(); onChange();
       }}><Field label={`Estado de ${edit.document_name}`}><EvidenceState initial={edit.state} /></Field>
         <Field label="Justificación"><textarea name="justification" defaultValue={edit.justification} rows={2} /></Field></Form>}
-      <Remote<DocumentRecord[]> api={api} path={`${base}/documents`}>{(documents) => <Form label="Vincular documento" onSave={async (form) => {
+      {!readOnly && <Remote<DocumentRecord[]> api={api} path={`${base}/documents`}>{(documents) => <Form label="Vincular documento" onSave={async (form) => {
         await api(`${itemPath}/evidence`, json('POST', {
           document_id: value(form, 'document_id'), chunk_id: nullable(form, 'chunk_id'),
           justification: value(form, 'justification'), state: value(form, 'state'),
@@ -286,13 +288,13 @@ function EvidenceDialog({ api, base, active, close, onChange }: PageContext & { 
         </Field>}</Remote>}
         <div className="form-grid"><Field label="Estado de relación"><EvidenceState /></Field>
           <Field label="Justificación"><input name="justification" maxLength={3000} /></Field></div>
-      </Form>}</Remote>
+      </Form>}</Remote>}
     </>}</Remote>
     <Remote<Assessment[]> api={api} path={`${itemPath}/assessments`}>{(history, refresh) => <>
       <div className="modal-section"><h3>Evaluaciones de cobertura</h3>
         {history.map((entry) => <p key={entry.id}>Versión {entry.number} · <Badge value={entry.coverage} /> {entry.stale && <Badge value="desactualizada" />} {entry.missing}</p>)}
       </div>
-      <Form label="Guardar evaluación manual" onSave={async (form) => {
+      {!readOnly && <Form label="Guardar evaluación manual" onSave={async (form) => {
         await api(`${itemPath}/assessments`, json('POST', {
           coverage: value(form, 'coverage'), missing: value(form, 'missing'), limitations: value(form, 'limitations'),
         })); refresh(); onChange();
@@ -302,7 +304,7 @@ function EvidenceDialog({ api, base, active, close, onChange }: PageContext & { 
           <option value="no_evaluable">No evaluable</option><option value="no_aplicable_propuesta">No aplicable · propuesta</option>
         </select></Field>
         <Field label="Faltantes o limitaciones"><textarea name="missing" rows={2} /></Field>
-      </Form>
+      </Form>}
     </>}</Remote>
   </Modal>;
 }

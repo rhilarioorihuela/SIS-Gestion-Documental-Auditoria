@@ -5,3 +5,4 @@ export interface PageContext { api: Client; base: string; download: Downloader; 
 export { AuditsPage, ChangePassword, ImportsPage, SettingsPage, UsersPage } from './admin';
 export { JobsPage, RepositoryPage, SearchPage } from './repository';
 export { CorrespondencePage, MatrixPage, RequestsPage } from './correspondence';
+export { WorkPapersPage } from './workpapers';

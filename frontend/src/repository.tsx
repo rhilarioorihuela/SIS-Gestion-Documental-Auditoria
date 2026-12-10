@@ -135,7 +135,7 @@ export function SearchPage({ api, base, download }: PageContext) {
   </>;
 }
 
-export function JobsPage({ api, base }: PageContext) {
+export function JobsPage({ api, base, audit }: PageContext) {
   const [error, setError] = useState('');
   return <><Heading title="Procesamientos" subtitle="Cola documental, intentos e incidencias de extracción." />
     {error && <Message value={error} />}
@@ -145,7 +145,7 @@ export function JobsPage({ api, base }: PageContext) {
       <Table headings={['Documento', 'Estado', 'Avance', 'Intentos', 'Incidencias', 'Acción']} rows={jobs.map((job) => [
         <strong>{job.document_name}</strong>, <Badge value={job.status} />, `${job.progress}%`, job.attempts,
         job.errors.length ? <details><summary>{job.errors.length} incidencias</summary><ul>{job.errors.map((error, index) => <li key={index}>{error}</li>)}</ul></details> : '—',
-        ['error', 'parcial', 'pendiente'].includes(job.status) ? <button className="link-button" onClick={async () => {
+        audit?.role !== 'supervisor' && ['error', 'parcial', 'pendiente'].includes(job.status) ? <button className="link-button" onClick={async () => {
           setError('');
           try {
             const result = await api<Job>(`${base}/jobs/${job.id}/retry`, { method: 'POST' });

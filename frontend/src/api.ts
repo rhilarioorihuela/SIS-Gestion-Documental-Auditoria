@@ -27,7 +27,7 @@ export interface Letter {
   id: string; direction: string; kind: string; number: string | null; issued: string | null;
   entity: string; subject: string; paper_code: string | null; comment: string; unit?: string | null; reference?: string | null; receipts?: Receipt[];
   part?: 1 | 2 | null; seq?: number | null; legacy_paper_code?: string | null; annulled?: boolean; annulled_code?: string | null;
-  annulled_reason?: string | null; files?: LetterFile[];
+  annulled_reason?: string | null; files?: LetterFile[]; links?: { kind: string; target_id: string }[];
 }
 export interface LetterFile { id: string; document_id: string; paper_code: string | null; name: string }
 export interface SupervisionSummary {
