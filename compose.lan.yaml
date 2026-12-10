@@ -1,0 +1,25 @@
+# Publicación en la red local de la comisión con HTTPS (CA interna de Caddy).
+# Uso: docker compose -f compose.yaml -f compose.lan.yaml up -d --build
+# Requiere SIGEDA_HOST en .env (nombre o IP del servidor, p. ej. sigeda.local o 192.168.1.50).
+services:
+  frontend:
+    ports: !reset []
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      SIGEDA_HOST: ${SIGEDA_HOST:?Defina SIGEDA_HOST en .env}
+    ports:
+      - "${SIGEDA_BIND:-0.0.0.0}:443:443"
+      - "${SIGEDA_BIND:-0.0.0.0}:80:80"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    networks: [web]
+volumes:
+  caddy-data:
+  caddy-config:

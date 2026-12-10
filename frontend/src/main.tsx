@@ -2,18 +2,18 @@ import '@fontsource-variable/inter';
 import './style.css';
 import {
   Archive, ArrowDownLeft, ArrowRight, Building2, ChevronDown, ChevronRight, ClipboardList, Database, FileUp,
-  LayoutDashboard, LogOut, Menu, ScanSearch, Search, Send, Settings2, ShieldCheck, Workflow, X,
+  KeyRound, LayoutDashboard, LogOut, Menu, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, downloader, json } from './api';
-import type { Audit, User } from './api';
+import type { Audit, Health, User } from './api';
 import { DashboardPage } from './dashboard';
 import {
-  AuditsPage, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
-  RequestsPage, SearchPage, SettingsPage,
+  AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
+  RequestsPage, SearchPage, SettingsPage, UsersPage,
 } from './pages';
-import { Field, Form, Heading, Message, value } from './ui';
+import { Field, Form, Heading, Message, Modal, value } from './ui';
 
 const modules = [
   { group: 'General', items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { key: 'auditorias', label: 'Auditorías', icon: Building2 }] },
@@ -42,7 +42,10 @@ function Brand() {
     <div><strong>SIGEDA</strong><span>Gestión de evidencia</span></div></div>;
 }
 
-function Login({ onLogin }: { onLogin: (token: string, user: User) => void }) {
+const adminModule = { key: 'usuarios', label: 'Usuarios', icon: Users };
+
+function Login({ onLogin, health }: { onLogin: (token: string, user: User) => void; health?: Health }) {
+  const demo = health?.demo ?? false;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const authenticate = async (form: FormData) => {
@@ -53,20 +56,21 @@ function Login({ onLogin }: { onLogin: (token: string, user: User) => void }) {
   };
   function selectDemo(address: string) { setEmail(address); setPassword('SigedaDemo2026!'); }
   return <main className="login-shell">
-    <section className="login-brand"><Brand /><div className="login-intro"><span className="demo-pill"><span /> Entorno de demostración</span>
+    <section className="login-brand"><Brand /><div className="login-intro">{demo && <span className="demo-pill"><span /> Entorno de demostración</span>}
       <h1>Gestión de evidencia documental de auditoría</h1>
       <p>Registra la correspondencia, controla los plazos y consulta la evidencia de cada numeral en el espacio de tu comisión.</p>
-    </div><div className="login-bottom">SIGEDA · Datos sintéticos de demostración</div></section>
+    </div><div className="login-bottom">{demo ? 'SIGEDA · Datos sintéticos de demostración' : `SIGEDA ${health?.version || ''} · Uso exclusivo de la comisión`}</div></section>
     <section className="login-content"><div className="login-panel">
-      <div className="login-icon"><ShieldCheck size={27} /></div><h2>Iniciar sesión</h2><p>Ingresa con una cuenta de demostración para acceder a tu auditoría.</p>
+      <div className="login-icon"><ShieldCheck size={27} /></div><h2>Iniciar sesión</h2>
+      <p>{demo ? 'Ingresa con una cuenta de demostración para acceder a tu auditoría.' : 'Ingresa con la cuenta asignada por la administración del sistema.'}</p>
       <Form onSave={authenticate} label="Ingresar a SIGEDA">
-        <Field label="Correo electrónico"><input name="email" type="email" autoComplete="username" required placeholder="nombre@sigeda.demo" value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
+        <Field label="Correo electrónico"><input name="email" type="email" autoComplete="username" required placeholder={demo ? 'nombre@sigeda.demo' : 'nombre@entidad.gob.pe'} value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
         <Field label="Contraseña"><input name="password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
       </Form>
-      <div className="demo-accounts"><strong>Cuentas de prueba</strong>
+      {demo && <div className="demo-accounts"><strong>Cuentas de prueba</strong>
         <button onClick={() => selectDemo('jefe@sigeda.demo')}><span>Jefa de comisión <small>Auditoría piloto</small></span><ArrowRight size={16} /></button>
         <button onClick={() => selectDemo('integrante@sigeda.demo')}><span>Integrante <small>Segunda auditoría sintética</small></span><ArrowRight size={16} /></button>
-      </div>
+      </div>}
     </div></section>
   </main>;
 }
@@ -79,11 +83,22 @@ function App() {
   const [current, setCurrent] = useState(route);
   const [menu, setMenu] = useState(false);
   const [auditError, setAuditError] = useState('');
+  const [health, setHealth] = useState<Health>();
+  const [passwordDialog, setPasswordDialog] = useState(false);
   const signOut = useCallback(() => {
     sessionStorage.removeItem('sigeda.session'); sessionStorage.removeItem('sigeda.audit');
     setToken(''); setUser(undefined); setAudits([]); setSelected('');
   }, []);
   const api = useMemo(() => client(token, signOut), [token, signOut]);
+  const logout = useCallback(() => {
+    api('/auth/logout', { method: 'POST' }).catch(() => undefined).finally(signOut);
+  }, [api, signOut]);
+  const replaceSession = useCallback((next: string, person: User) => {
+    sessionStorage.setItem('sigeda.session', next); setToken(next); setUser(person); setPasswordDialog(false);
+  }, []);
+  useEffect(() => {
+    client('', () => {})<Health>('/health').then(setHealth).catch(() => undefined);
+  }, []);
   const download = useMemo(() => downloader(token, signOut), [token, signOut]);
   const refreshAudits = useCallback(async () => {
     const entries = await api<Audit[]>('/audits');
@@ -97,21 +112,37 @@ function App() {
   useEffect(() => {
     if (!token) return;
     let active = true;
-    Promise.all([api<User>('/auth/me'), api<Audit[]>('/audits')]).then(([person, entries]) => {
-      if (active) { setUser(person); setAudits(entries); setAuditError(''); }
+    api<User>('/auth/me').then(async (person) => {
+      if (!active) return;
+      setUser(person);
+      if (person.must_change_password) return;
+      const entries = await api<Audit[]>('/audits');
+      if (active) { setAudits(entries); setAuditError(''); }
     }).catch((error: Error) => { if (active) setAuditError(error.message); });
     return () => { active = false; };
   }, [api, token]);
   function selectAudit(id: string) { setSelected(id); sessionStorage.setItem('sigeda.audit', id); location.hash = '/dashboard'; }
-  if (!token) return <Login onLogin={(next, person) => {
+  if (!token) return <Login health={health} onLogin={(next, person) => {
     sessionStorage.setItem('sigeda.session', next); setToken(next); setUser(person); location.hash = '/dashboard';
   }} />;
+  if (user?.must_change_password) return <main className="login-shell">
+    <section className="login-brand"><Brand /><div className="login-intro"><h1>Cambio de contraseña obligatorio</h1>
+      <p>La contraseña asignada es temporal. Defina una contraseña personal para acceder a SIGEDA.</p></div></section>
+    <section className="login-content"><div className="login-panel">
+      <div className="login-icon"><KeyRound size={27} /></div><h2>{user.name}</h2><p>{user.email}</p>
+      <ChangePassword api={api} forced onChanged={replaceSession} />
+      <button className="link-button" onClick={logout}>Cerrar sesión</button>
+    </div></section>
+  </main>;
   const audit = audits.find((entry) => entry.id === selected) || audits[0];
-  const label = modules.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
+  const navigation = user?.is_admin ? modules.map((group) => group.group === 'Administración'
+    ? { ...group, items: [...group.items, adminModule] } : group) : modules;
+  const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
   const base = `/audits/${audit?.id}`;
   const pageProps = { api, base, download, detail: current.detail, audit };
   let content;
-  if (current.page === 'auditorias') content = <AuditsPage api={api} audits={audits} refreshAudits={refreshAudits} selectAudit={selectAudit} />;
+  if (current.page === 'auditorias') content = <AuditsPage api={api} audits={audits} refreshAudits={refreshAudits} selectAudit={selectAudit} isAdmin={Boolean(user?.is_admin)} />;
+  else if (current.page === 'usuarios' && user?.is_admin) content = <UsersPage api={api} currentUser={user} />;
   else if (!audit) content = <><Heading title="Panel de control" />
     <Message kind={auditError ? 'error' : 'info'} value={auditError || (user ? 'Cree o seleccione una auditoría para comenzar.' : 'Cargando auditorías…')} /></>;
   else {
@@ -132,20 +163,21 @@ function App() {
     {menu && <button className="mobile-scrim" aria-label="Cerrar el menú" onClick={() => setMenu(false)} />}
     <aside className={`sidebar ${menu ? 'is-open' : ''}`}>
       <a href="#/dashboard" className="brand-link" aria-label="Inicio de SIGEDA"><Brand /></a>
-      <nav aria-label="Módulos de SIGEDA">{modules.map(({ group, items }) => <div className="nav-group" key={group}>
+      <nav aria-label="Módulos de SIGEDA">{navigation.map(({ group, items }) => <div className="nav-group" key={group}>
         <h2>{group}</h2>{items.map(({ key, icon: Icon, label }) => <a className={current.page === key ? 'nav-active' : ''}
           aria-current={current.page === key ? 'page' : undefined} key={key} href={`#/${key}`}><Icon size={18} strokeWidth={1.75} /><span>{label}</span></a>)}
       </div>)}</nav>
       <div className="sidebar-footer"><div className="avatar">{user?.name.split(' ').map((part) => part[0]).slice(0, 2).join('') || 'S'}</div>
-        <div><strong>{user?.name || 'Sesión de demostración'}</strong><span>{audit?.role === 'jefe' ? 'Jefatura de comisión' : 'Integrante'}</span></div>
-        <button className="icon-button" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={signOut}><LogOut size={17} /></button></div>
+        <div><strong>{user?.name || 'Sesión'}</strong><span>{audit?.role === 'jefe' ? 'Jefatura de comisión' : 'Integrante'}{user?.is_admin ? ' · Admin' : ''}</span></div>
+        <button className="icon-button" title="Cambiar contraseña" aria-label="Cambiar contraseña" onClick={() => setPasswordDialog(true)}><KeyRound size={17} /></button>
+        <button className="icon-button" title="Cerrar sesión" aria-label="Cerrar sesión" onClick={logout}><LogOut size={17} /></button></div>
     </aside>
     <div className="workspace">
       <header className="topbar">
         <div className="breadcrumb"><button className="icon-button mobile-menu" aria-label="Abrir menú" onClick={() => setMenu(!menu)}>{menu ? <X size={22} /> : <Menu size={22} />}</button>
           <span>Espacio de trabajo</span><ChevronRight size={14} /><strong>{label}</strong></div>
         <div className="top-actions"><a href="#/buscador" className="icon-button" aria-label="Buscar evidencia" title="Buscar evidencia"><Search size={20} /></a><span className="top-divider" />
-          <span className="demo-pill"><span /> Modo demo</span></div>
+          {health?.demo && <span className="demo-pill"><span /> Modo demo</span>}</div>
       </header>
       {audit && <div className="audit-bar"><div className="audit-info"><span className="audit-icon"><Building2 size={20} /></span><div><span>Auditoría activa</span><strong>{audit.name}</strong></div></div>
         <div className="audit-meta"><span>{audit.code}</span><span>{audit.period}</span><span className="audit-stage"><span />{audit.stage}</span></div>
@@ -153,6 +185,8 @@ function App() {
           {audits.map((entry) => <option value={entry.id} key={entry.id}>{entry.code} · {entry.name}</option>)}</select><ChevronDown size={16} /></label>
       </div>}
       <main className="main-content">{content}</main>
+      {passwordDialog && <Modal title="Cambiar contraseña" close={() => setPasswordDialog(false)}>
+        <ChangePassword api={api} onChanged={replaceSession} close={() => setPasswordDialog(false)} /></Modal>}
     </div>
   </div>;
 }

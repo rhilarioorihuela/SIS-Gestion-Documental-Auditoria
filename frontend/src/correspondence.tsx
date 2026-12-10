@@ -203,12 +203,15 @@ export function MatrixPage(props: PageContext) {
           <option value="sin_evidencia">Sin evidencia</option><option value="no_evaluable">No evaluable</option></select></div>
         <Table headings={['Oficio / numeral', 'Texto solicitado', 'Plazo', 'Cobertura', 'Documentos', 'Acción']} rows={data.filter((entry) => {
           const coverage = entry.assessment?.coverage || 'pendiente';
-          return (!state || state === coverage) && `${entry.letter_number} ${entry.numeral} ${entry.text}`.toLowerCase().includes(query.toLowerCase());
+          return (!state || state === coverage) && `${entry.request_code || ''} ${entry.letter_number} ${entry.numeral} ${entry.text}`.toLowerCase().includes(query.toLowerCase());
         }).map((entry) => [
-          <div className="stack-sm"><a className="table-title" href={`#/requerimientos/${entry.request_id}`}>{entry.letter_number}</a><span>Numeral {entry.numeral}</span></div>,
+          <div className="stack-sm"><a className="table-title" href={`#/requerimientos/${entry.request_id}`}>{entry.letter_number}</a>
+            <span>{entry.request_code ? `${entry.request_code} · ` : ''}Numeral {entry.numeral}</span></div>,
           entry.text, <div className="stack-sm">{displayDate(entry.due)}<Badge value={entry.deadline} /></div>,
-          <div className="stack-sm"><Badge value={entry.assessment?.coverage || 'pendiente'} />{entry.assessment?.stale && <Badge value="desactualizada" />}</div>,
-          `${entry.evidence_count} confirmados${entry.proposed_count ? ` · ${entry.proposed_count} propuestos` : ''}`,
+          <div className="stack-sm"><Badge value={entry.assessment?.coverage || 'pendiente'} />{entry.assessment?.stale && <Badge value="desactualizada" />}
+            {entry.legacy_status && <Badge value={entry.legacy_status} />}</div>,
+          [`${entry.evidence_count} confirmados`, entry.proposed_count ? `${entry.proposed_count} propuestos` : '',
+            entry.imported_count ? `${entry.imported_count} importados sin verificar` : ''].filter(Boolean).join(' · '),
           <button className="link-button" onClick={() => setActive(entry)}>Revisar</button>,
         ])} />
       </section>
@@ -229,7 +232,9 @@ function EvidenceDialog({ api, base, active, close, onChange }: PageContext & { 
         {records.map((relation) => <div className="evidence-row" key={relation.id}><div>
           <a className="table-title" href={`#/repositorio/${relation.document_id}`}>{relation.document_name}</a>
           {relation.chunk && <p>{relation.chunk.anchor} · {relation.chunk.text.slice(0, 180)}</p>}
-          {relation.justification && <p>{relation.justification}</p>}</div><Badge value={relation.state} />
+          {relation.justification && <p>{relation.justification}</p>}
+          {relation.legacy_code && <p className="muted">{relation.legacy_code} · {relation.relation_type || 'Sin tipo'} · confianza {relation.confidence || '—'} · {relation.legacy_state}</p>}
+        </div><Badge value={relation.state} />
           <button className="link-button" onClick={() => setEdit(relation)}>Cambiar</button>
         </div>)}
       </div>
@@ -245,7 +250,7 @@ function EvidenceDialog({ api, base, active, close, onChange }: PageContext & { 
         })); refresh(); onChange();
       }}>
         <Field label="Documento del repositorio"><select name="document_id" required value={selected} onChange={(event) => setSelected(event.target.value)}><option value="">Seleccione…</option>
-          {documents.map((document) => <option key={document.id} value={document.id}>{document.name}</option>)}</select></Field>
+          {documents.map((document) => <option key={document.id} value={document.id}>{document.code ? `${document.code} · ` : ''}{document.name}</option>)}</select></Field>
         {selected && <Remote<DocumentDetail> api={api} path={`${base}/documents/${selected}`}>{(document) => <Field label="Ancla de evidencia">
           <select name="chunk_id" key={selected}><option value="">Documento completo</option>{document.fragments.map((chunk) => <option value={chunk.id} key={chunk.id}>{chunk.anchor} · {chunk.text.slice(0, 65)}</option>)}</select>
         </Field>}</Remote>}

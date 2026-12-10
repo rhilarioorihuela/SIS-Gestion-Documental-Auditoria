@@ -1,19 +1,19 @@
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select, update
-from sqlalchemy.exc import IntegrityError
 
 from . import models as m, schemas as s
-from .security import Scope, authorized, current_user, session, set_scope
+from .security import Account, Scope, account, authorized, current_user, session, set_scope
 
 api = APIRouter(prefix="/api/v1")
 audits = APIRouter(prefix="/api/v1/audits/{audit_id}")
 Access = Annotated[Scope, Depends(authorized)]
-Account = Annotated[str, Depends(current_user)]
+UserId = Annotated[str, Depends(current_user)]
+Person = Annotated[Account, Depends(account)]
 
 
 def row(record, exclude=()):
@@ -27,15 +27,23 @@ def listing(ctx, model, *filters, order=None):
     return [row(record) for record in ctx.db.scalars(query.order_by(order) if order is not None else query)]
 
 
+def grouped(records, key):
+    result = defaultdict(list)
+    for record in records:
+        result[record[key]].append(record)
+    return result
+
+
 def settings(ctx):
     return ctx.db.scalar(ctx.query(m.Settings))
 
 
-def log(ctx, action, target):
-    ctx.add(m.AuditLog, actor_id=ctx.user_id, action=action, target=target)
+def log(ctx, action, target, **details):
+    ctx.add(m.AuditLog, actor_id=ctx.user_id, action=action, target=target, details=details)
 
 
 def business_due(notified, days, holidays):
+    """Plazo en días hábiles contado desde el día siguiente a la notificación."""
     if notified is None:
         return None
     blocked = set(holidays)
@@ -51,8 +59,9 @@ def today():
     return datetime.now(ZoneInfo("America/Lima")).date()
 
 
+# --- Auditorías y membresías ------------------------------------------------------------------
 @api.get("/audits")
-def list_audits(user_id: Account, db=Depends(session)):
+def list_audits(user_id: UserId, db=Depends(session)):
     set_scope(db, "user_id", user_id)
     records = db.execute(
         select(m.Audit, m.Member.role).join(m.Member, m.Member.audit_id == m.Audit.id)
@@ -62,75 +71,131 @@ def list_audits(user_id: Account, db=Depends(session)):
 
 
 @api.post("/audits", status_code=201)
-def create_audit(data: s.AuditInput, user_id: Account, db=Depends(session)):
+def create_audit(data: s.AuditInput, person: Person, db=Depends(session)):
+    if not person.is_admin:
+        raise HTTPException(403, "Solo una cuenta de administración puede crear auditorías.")
     audit_id = m.identity()
-    set_scope(db, "user_id", user_id)
+    set_scope(db, "user_id", person.id)
     set_scope(db, "audit_id", audit_id)
     audit = m.Audit(id=audit_id, **data.model_dump())
     db.add(audit)
     db.flush()
-    ctx = Scope(db, audit_id, user_id, "jefe")
-    ctx.add(m.Member, user_id=user_id, role="jefe")
+    ctx = Scope(db, audit_id, person.id, "jefe")
+    ctx.add(m.Member, user_id=person.id, role="jefe")
     ctx.add(m.Settings)
     log(ctx, "auditoria_creada", audit_id)
     return {**row(audit), "role": "jefe"}
 
 
+@audits.put("")
+def edit_audit(data: s.AuditEdit, ctx: Access):
+    ctx.require_chief()
+    audit = ctx.db.get(m.Audit, ctx.audit_id)
+    for key, value in data.model_dump().items():
+        setattr(audit, key, value)
+    log(ctx, "auditoria_editada", ctx.audit_id)
+    return {**row(audit), "role": ctx.role}
+
+
 @audits.get("/settings")
 def get_settings(ctx: Access):
+    from .config import AUTH_MODE
     from .providers import provider_status
 
-    return {**row(settings(ctx), ("drive_root",)), "role": ctx.role, **provider_status(settings(ctx))}
+    current = settings(ctx)
+    return {**row(current, ("drive_root",)), "role": ctx.role, "auth_mode": AUTH_MODE, **provider_status(current)}
 
 
 @audits.put("/settings/calendar")
 def calendar(data: s.CalendarInput, ctx: Access):
-    if ctx.role != "jefe":
-        raise HTTPException(403, "Se requiere el rol de jefe de comisión.")
+    ctx.require_chief()
     current = ctx.db.scalar(ctx.query(m.Settings).with_for_update())
     values = sorted({holiday.isoformat() for holiday in data.holidays})
     if current.holidays != values:
         current.holidays = values
         current.calendar_version += 1
-    log(ctx, "calendario_actualizado", current.id)
+    log(ctx, "calendario_actualizado", current.id, version=current.calendar_version)
     return row(current, ("drive_root",))
 
 
 @audits.get("/members")
 def members(ctx: Access):
-    query = select(m.Member, m.User.name, m.User.email).join(m.User, m.User.id == m.Member.user_id)
-    return [{**row(member), "name": name, "email": email} for member, name, email in ctx.db.execute(
-        query.where(m.Member.audit_id == ctx.audit_id).order_by(m.User.name)
-    )]
+    query = select(m.Member, m.User.name, m.User.email, m.User.active).join(m.User, m.User.id == m.Member.user_id)
+    return [{**row(member), "name": name, "email": email, "active": active}
+            for member, name, email, active in ctx.db.execute(
+                query.where(m.Member.audit_id == ctx.audit_id).order_by(m.User.name)
+            )]
 
 
 @audits.post("/members", status_code=201)
 def add_member(data: s.MemberInput, ctx: Access):
-    if ctx.role != "jefe":
-        raise HTTPException(403, "Se requiere el rol de jefe de comisión.")
-    person = ctx.db.scalar(select(m.User).where(m.User.email == data.email.lower()))
+    ctx.require_chief()
+    person = ctx.db.scalar(select(m.User).where(m.User.email == data.email.lower(), m.User.active))
     if person is None:
-        raise HTTPException(404, "No existe una cuenta con ese correo.")
+        raise HTTPException(404, "No existe una cuenta activa con ese correo. Solicite el alta a la administración.")
     member = ctx.add(m.Member, user_id=person.id, role=data.role)
-    log(ctx, "miembro_agregado", member.id)
+    log(ctx, "miembro_agregado", member.id, user_id=person.id, role=data.role)
     return row(member)
 
 
+def chiefs(ctx, excluding):
+    return ctx.db.scalar(select(func.count()).select_from(m.Member).where(
+        m.Member.audit_id == ctx.audit_id, m.Member.role == "jefe", m.Member.id != excluding,
+    ))
+
+
+@audits.put("/members/{member_id}")
+def edit_member(member_id: str, data: s.MemberEdit, ctx: Access):
+    ctx.require_chief()
+    member = ctx.get(m.Member, member_id)
+    if member.role == "jefe" and data.role != "jefe" and not chiefs(ctx, member.id):
+        raise HTTPException(422, "La auditoría debe conservar al menos una jefatura.")
+    member.role = data.role
+    log(ctx, "miembro_editado", member.id, role=data.role)
+    return row(member)
+
+
+@audits.delete("/members/{member_id}")
+def remove_member(member_id: str, ctx: Access):
+    ctx.require_chief()
+    member = ctx.get(m.Member, member_id)
+    if member.role == "jefe" and not chiefs(ctx, member.id):
+        raise HTTPException(422, "La auditoría debe conservar al menos una jefatura.")
+    log(ctx, "miembro_retirado", member.id, user_id=member.user_id)
+    ctx.db.delete(member)
+    return {"status": "ok"}
+
+
+@audits.get("/activity")
+def activity(ctx: Access, limit: int = 100):
+    query = (select(m.AuditLog, m.User.name).join(m.User, m.User.id == m.AuditLog.actor_id)
+             .where(m.AuditLog.audit_id == ctx.audit_id).order_by(m.AuditLog.created.desc())
+             .limit(max(1, min(limit, 500))))
+    return [{**row(record), "actor": name} for record, name in ctx.db.execute(query)]
+
+
+# --- Correspondencia ---------------------------------------------------------------------------
 @audits.get("/correspondence")
-def correspondence(ctx: Access, direction: str | None = None):
+def correspondence(ctx: Access, direction: str | None = None, limit: int | None = None):
     filters = [m.Correspondence.direction == direction] if direction else []
-    letters = listing(ctx, m.Correspondence, *filters, order=m.Correspondence.issued.desc().nulls_last())
-    receipts = listing(ctx, m.Receipt, order=m.Receipt.received.desc().nulls_last())
-    links = listing(ctx, m.CorrespondenceLink)
+    query = ctx.query(m.Correspondence).where(*filters).order_by(
+        m.Correspondence.issued.desc().nulls_last(), m.Correspondence.paper_code)
+    if limit:
+        query = query.limit(max(1, min(limit, 5000)))
+    letters = [row(record) for record in ctx.db.scalars(query)]
+    ids = [letter["id"] for letter in letters]
+    receipts = grouped(listing(ctx, m.Receipt, m.Receipt.letter_id.in_(ids),
+                               order=m.Receipt.received.desc().nulls_last()), "letter_id")
+    links = grouped(listing(ctx, m.CorrespondenceLink, m.CorrespondenceLink.source_id.in_(ids)), "source_id")
     for letter in letters:
-        letter["receipts"] = [event for event in receipts if event["letter_id"] == letter["id"]]
-        letter["links"] = [link for link in links if link["source_id"] == letter["id"]]
+        letter["receipts"] = receipts.get(letter["id"], [])
+        letter["links"] = links.get(letter["id"], [])
     return letters
 
 
 @audits.post("/correspondence", status_code=201)
 def create_letter(data: s.LetterInput, ctx: Access):
-    letter = ctx.add(m.Correspondence, direction="emitida", **data.model_dump())
+    letter = ctx.add(m.Correspondence, direction="emitida", created_by=ctx.user_id, **data.model_dump())
     log(ctx, "comunicacion_emitida", letter.id)
     return row(letter)
 
@@ -138,13 +203,12 @@ def create_letter(data: s.LetterInput, ctx: Access):
 @audits.post("/responses", status_code=201)
 def create_response(data: s.ResponseInput, ctx: Access):
     requirements = [ctx.get(m.Request, str(value)) for value in dict.fromkeys(data.request_ids)]
-    letter = ctx.add(m.Correspondence, direction="recibida", **data.letter.model_dump())
+    letter = ctx.add(m.Correspondence, direction="recibida", created_by=ctx.user_id, **data.letter.model_dump())
     receipt = ctx.add(m.Receipt, letter_id=letter.id, **data.receipt.model_dump())
-    for letter_id in {request.letter_id for request in requirements}:
+    letter_ids = {request.letter_id for request in requirements}
+    for letter_id in letter_ids:
         ctx.add(m.CorrespondenceLink, source_id=letter.id, target_id=letter_id)
-    for request in ctx.db.scalars(ctx.query(m.Request).where(
-        m.Request.letter_id.in_({request.letter_id for request in requirements})
-    )):
+    for request in ctx.db.scalars(ctx.query(m.Request).where(m.Request.letter_id.in_(letter_ids))):
         stale(ctx, request.id)
     log(ctx, "respuesta_registrada", letter.id)
     return {"letter": row(letter), "receipt": row(receipt)}
@@ -170,25 +234,59 @@ def stale(ctx, request_id, item_id=None):
     ).values(stale=True))
 
 
-def request_view(ctx, request, with_items=False):
-    letter = ctx.get(m.Correspondence, request.letter_id)
-    notification = ctx.db.scalar(ctx.query(m.Notification).where(m.Notification.request_id == request.id))
-    extensions = listing(ctx, m.Extension, m.Extension.request_id == request.id, order=m.Extension.created)
-    date_now = today()
-    grants = [ext for ext in extensions if ext["decision"] == "concedida" and ext["effective"] <= date_now]
+# --- Requerimientos y plazos -------------------------------------------------------------------
+def deadline(request, extensions, date_now):
+    grants = [ext for ext in extensions if ext["decision"] == "concedida" and ext["effective"]
+              and ext["effective"] <= date_now]
     active = max(grants, key=lambda ext: (ext["effective"], ext["created"])) if grants else None
-    due = active["granted_due"] if active else request.original_due
-    result = {**row(request), "letter": row(letter), "notification": row(notification), "extensions": extensions,
-              "due": due, "deadline": "sin_notificar" if due is None else "vencido" if due < date_now else "vigente"}
+    due = active["granted_due"] if active else request["original_due"]
+    state = "sin_notificar" if due is None else "vencido" if due < date_now else "vigente"
+    return due, state
+
+
+def request_views(ctx, records):
+    """Vista de requerimientos cargada en bloque (sin consultas por registro)."""
+    requests_ = [row(record) for record in records]
+    if not requests_:
+        return []
+    ids = [request["id"] for request in requests_]
+    letters = {letter["id"]: letter for letter in listing(
+        ctx, m.Correspondence, m.Correspondence.id.in_({request["letter_id"] for request in requests_}))}
+    notifications = {item["request_id"]: item for item in listing(ctx, m.Notification, m.Notification.request_id.in_(ids))}
+    extensions = grouped(listing(ctx, m.Extension, m.Extension.request_id.in_(ids), order=m.Extension.created),
+                         "request_id")
+    counts = dict(ctx.db.execute(
+        select(m.Item.request_id, func.count()).where(m.Item.audit_id == ctx.audit_id, m.Item.request_id.in_(ids))
+        .group_by(m.Item.request_id)
+    ).all())
+    date_now = today()
+    for request in requests_:
+        request["letter"] = letters.get(request["letter_id"])
+        request["notification"] = notifications.get(request["id"])
+        request["extensions"] = extensions.get(request["id"], [])
+        request["due"], request["deadline"] = deadline(request, request["extensions"], date_now)
+        request["item_count"] = counts.get(request["id"], 0)
+    return requests_
+
+
+def request_view(ctx, request, with_items=False):
+    result = request_views(ctx, [request])[0]
     if with_items:
-        result["items"] = listing(ctx, m.Item, m.Item.request_id == request.id, order=(m.Item.position))
-        requirements = listing(ctx, m.ItemRequirement)
+        result["items"] = listing(ctx, m.Item, m.Item.request_id == request.id, order=m.Item.position)
+        requirements = grouped(listing(ctx, m.ItemRequirement, m.ItemRequirement.item_id.in_(
+            [item["id"] for item in result["items"]])), "item_id")
         for item in result["items"]:
-            item["requirements"] = [r["text"] for r in requirements if r["item_id"] == item["id"]]
+            item["requirements"] = [entry["text"] for entry in requirements.get(item["id"], [])]
+        links = listing(ctx, m.CorrespondenceLink, m.CorrespondenceLink.target_id == request.letter_id)
+        responses = {letter["id"]: letter for letter in listing(
+            ctx, m.Correspondence, m.Correspondence.id.in_([link["source_id"] for link in links]))}
+        receipts = grouped(listing(ctx, m.Receipt, m.Receipt.letter_id.in_(list(responses))), "letter_id")
+        due = result["due"]
         result["responses"] = []
-        for link in listing(ctx, m.CorrespondenceLink, m.CorrespondenceLink.target_id == letter.id):
-            response = row(ctx.get(m.Correspondence, link["source_id"]))
-            response["receipts"] = listing(ctx, m.Receipt, m.Receipt.letter_id == response["id"])
+        for link in links:
+            response = dict(responses[link["source_id"]])
+            response["link_kind"] = link["kind"]
+            response["receipts"] = receipts.get(response["id"], [])
             for receipt in response["receipts"]:
                 receipt["late"] = receipt["received"] > due if due and receipt["received"] else None
             result["responses"].append(response)
@@ -197,14 +295,16 @@ def request_view(ctx, request, with_items=False):
 
 @audits.get("/requests")
 def requests(ctx: Access):
-    return [request_view(ctx, request) for request in ctx.db.scalars(ctx.query(m.Request))]
+    views = request_views(ctx, ctx.db.scalars(ctx.query(m.Request)))
+    return sorted(views, key=lambda view: ((view["letter"] or {}).get("issued") or datetime.max.date(),
+                                           view["legacy_code"] or ""))
 
 
 @audits.post("/requests", status_code=201)
 def create_request(data: s.RequirementInput, ctx: Access):
     if not data.letter.number:
         raise HTTPException(422, "Indique el número de oficio.")
-    letter = ctx.add(m.Correspondence, direction="emitida", **data.letter.model_dump())
+    letter = ctx.add(m.Correspondence, direction="emitida", created_by=ctx.user_id, **data.letter.model_dump())
     return register_request(ctx, letter, data)
 
 
@@ -313,11 +413,15 @@ def notify(request_id: str, data: s.NotificationInput, ctx: Access):
             }]
         for key, value in values.items():
             setattr(current, key, value)
-    calendar = settings(ctx)
-    request.original_due = request.explicit_due or business_due(data.effective, request.business_days, calendar.holidays)
-    request.calendar_version = calendar.calendar_version
+    apply_due(ctx, request, data.effective)
     log(ctx, "cargo_registrado", request.id)
     return request_view(ctx, request, True)
+
+
+def apply_due(ctx, request, effective):
+    calendar_ = settings(ctx)
+    request.original_due = request.explicit_due or business_due(effective, request.business_days, calendar_.holidays)
+    request.calendar_version = calendar_.calendar_version
 
 
 @audits.post("/requests/{request_id}/extensions", status_code=201)
@@ -335,10 +439,12 @@ def extend(request_id: str, data: s.ExtensionInput, ctx: Access):
     return row(extension)
 
 
+# --- Evidencia y cobertura ---------------------------------------------------------------------
 def evidence_view(ctx, relation):
     document = ctx.get(m.Document, relation.document_id)
     chunk = ctx.get(m.Chunk, relation.chunk_id) if relation.chunk_id else None
-    return {**row(relation), "document_name": document.name, "document_sha256": document.sha256, "chunk": row(chunk)}
+    return {**row(relation), "document_name": document.name, "document_code": document.code,
+            "document_sha256": document.sha256, "document_status": document.status, "chunk": row(chunk)}
 
 
 @audits.get("/request-items/{item_id}/evidence")
@@ -346,6 +452,15 @@ def evidence(item_id: str, ctx: Access):
     ctx.get(m.Item, item_id)
     return [evidence_view(ctx, relation) for relation in ctx.db.scalars(
         ctx.query(m.Evidence).where(m.Evidence.item_id == item_id).order_by(m.Evidence.created)
+    )]
+
+
+@audits.get("/requests/{request_id}/evidence")
+def office_evidence(request_id: str, ctx: Access):
+    ctx.get(m.Request, request_id)
+    return [evidence_view(ctx, relation) for relation in ctx.db.scalars(
+        ctx.query(m.Evidence).where(m.Evidence.request_id == request_id, m.Evidence.item_id.is_(None))
+        .order_by(m.Evidence.created)
     )]
 
 
@@ -380,7 +495,7 @@ def review_evidence(relation_id: str, data: s.EvidenceEdit, ctx: Access):
     relation.state, relation.justification = data.state, data.justification
     relation.reviewer_id = ctx.user_id if data.state != "propuesta" else None
     stale(ctx, relation.request_id, relation.item_id)
-    log(ctx, "evidencia_revisada", relation.id)
+    log(ctx, "evidencia_revisada", relation.id, state=data.state)
     return evidence_view(ctx, relation)
 
 
@@ -405,48 +520,90 @@ def assess(item_id: str, data: s.AssessmentInput, ctx: Access):
     )) or 0
     record = ctx.add(m.Assessment, item_id=item_id, number=version + 1, author_id=ctx.user_id,
                      citations=citations, **data.model_dump())
-    log(ctx, "cobertura_registrada", record.id)
+    log(ctx, "cobertura_registrada", record.id, coverage=data.coverage)
     return row(record)
+
+
+def latest_assessments(ctx):
+    query = (ctx.query(m.Assessment).distinct(m.Assessment.item_id)
+             .order_by(m.Assessment.item_id, m.Assessment.number.desc()))
+    return {record.item_id: row(record) for record in ctx.db.scalars(query)}
+
+
+def evidence_counts(ctx):
+    counts = defaultdict(Counter)
+    for item_id, state, total in ctx.db.execute(
+        select(m.Evidence.item_id, m.Evidence.state, func.count()).where(
+            m.Evidence.audit_id == ctx.audit_id, m.Evidence.item_id.is_not(None),
+        ).group_by(m.Evidence.item_id, m.Evidence.state)
+    ):
+        counts[item_id][state] = total
+    return counts
 
 
 @audits.get("/matrix")
 def matrix(ctx: Access):
-    items = listing(ctx, m.Item, order=m.Item.position)
     views = {view["id"]: view for view in requests(ctx)}
-    relations = listing(ctx, m.Evidence)
-    requirements = listing(ctx, m.ItemRequirement)
-    records = listing(ctx, m.Assessment, order=m.Assessment.number)
-    latest = {record["item_id"]: record for record in records}
-    return [
-        {**item, "letter_number": views[item["request_id"]]["letter"]["number"], "due": views[item["request_id"]]["due"],
-         "deadline": views[item["request_id"]]["deadline"], "assessment": latest.get(item["id"]),
-         "requirements": [r["text"] for r in requirements if r["item_id"] == item["id"]],
-         "evidence_count": sum(r["item_id"] == item["id"] and r["state"] == "confirmada" for r in relations),
-         "proposed_count": sum(r["item_id"] == item["id"] and r["state"] == "propuesta" for r in relations)}
-        for item in items
-    ]
+    order = {request_id: index for index, request_id in enumerate(views)}
+    items = sorted(listing(ctx, m.Item), key=lambda item: (order.get(item["request_id"], 0), item["position"]))
+    requirements = grouped(listing(ctx, m.ItemRequirement), "item_id")
+    latest = latest_assessments(ctx)
+    counts = evidence_counts(ctx)
+    result = []
+    for item in items:
+        view = views[item["request_id"]]
+        tally = counts.get(item["id"], Counter())
+        result.append({
+            **item, "letter_number": (view["letter"] or {}).get("number"), "request_code": view["legacy_code"],
+            "due": view["due"], "deadline": view["deadline"], "assessment": latest.get(item["id"]),
+            "requirements": [entry["text"] for entry in requirements.get(item["id"], [])],
+            "evidence_count": tally["confirmada"], "proposed_count": tally["propuesta"],
+            "imported_count": tally["importada"], "rejected_count": tally["rechazada"],
+        })
+    return result
 
 
 @audits.get("/dashboard")
 def dashboard(ctx: Access):
-    letters = correspondence(ctx)
-    reqs = requests(ctx)
-    items = matrix(ctx)
-    documents = listing(ctx, m.Document, order=m.Document.created.desc())
-    jobs = listing(ctx, m.Job)
+    directions = dict(ctx.db.execute(
+        select(m.Correspondence.direction, func.count()).where(m.Correspondence.audit_id == ctx.audit_id)
+        .group_by(m.Correspondence.direction)
+    ).all())
+    documents = dict(ctx.db.execute(
+        select(m.Document.status, func.count()).where(m.Document.audit_id == ctx.audit_id).group_by(m.Document.status)
+    ).all())
+    jobs = dict(ctx.db.execute(
+        select(m.Job.status, func.count()).where(m.Job.audit_id == ctx.audit_id).group_by(m.Job.status)
+    ).all())
+    item_ids = list(ctx.db.scalars(ctx.query(m.Item).with_only_columns(m.Item.id)))
+    latest = latest_assessments(ctx)
     cover = Counter(
-        item["assessment"]["coverage"] if item["assessment"] and not item["assessment"]["stale"] else "pendiente"
-        for item in items
+        latest[item_id]["coverage"] if item_id in latest and not latest[item_id]["stale"]
+        else "desactualizada" if item_id in latest else "pendiente"
+        for item_id in item_ids
     )
+    historic = Counter(status or "sin_estado" for status in ctx.db.scalars(
+        ctx.query(m.Item).with_only_columns(m.Item.legacy_status)))
+    relations = dict(ctx.db.execute(
+        select(m.Evidence.state, func.count()).where(m.Evidence.audit_id == ctx.audit_id).group_by(m.Evidence.state)
+    ).all())
+    reqs = requests(ctx)
+    date_now = today()
+    upcoming = sorted((request for request in reqs if request["due"] and request["due"] >= date_now),
+                      key=lambda request: request["due"])
     return {
-        "issued": sum(letter["direction"] == "emitida" for letter in letters),
-        "received": sum(letter["direction"] == "recibida" for letter in letters),
-        "requests": len(reqs), "items": len(items), "documents": len(documents),
-        "indexed": sum(document["status"] == "completo" for document in documents),
-        "pending_jobs": sum(job["status"] in ("pendiente", "procesando") for job in jobs),
-        "exceptions": sum(job["status"] in ("parcial", "error") for job in jobs),
+        "issued": directions.get("emitida", 0),
+        "received": directions.get("recibida", 0),
+        "requests": len(reqs), "items": len(item_ids), "documents": sum(documents.values()),
+        "documents_by_status": documents,
+        "indexed": documents.get("completo", 0),
+        "historic_documents": documents.get("historico", 0),
+        "pending_jobs": jobs.get("pendiente", 0) + jobs.get("procesando", 0),
+        "exceptions": jobs.get("parcial", 0) + jobs.get("error", 0),
         "overdue": sum(request["deadline"] == "vencido" for request in reqs),
         "coverage": cover,
-        "recent": letters[:5],
-        "deadlines": sorted((request for request in reqs if request["due"]), key=lambda r: r["due"])[:5],
+        "historic_status": historic,
+        "relations": relations,
+        "recent": correspondence(ctx, limit=5),
+        "deadlines": upcoming[:5],
     }

@@ -5,7 +5,7 @@ from celery import Celery
 from fastapi import HTTPException
 
 from . import models as m
-from .config import REDIS_URL, Session
+from .config import CELERY_ALWAYS_EAGER, REDIS_URL, Session
 from .extraction import MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_TOTAL, MAX_CHARS, archive_name, parts, segments
 from .security import Scope, set_scope
 from .storage import LocalStorage, lock_key, register_document
@@ -16,6 +16,8 @@ celery.conf.update(
     task_soft_time_limit=260, task_time_limit=300, task_ignore_result=True,
     broker_transport_options={"visibility_timeout": 600}, broker_connection_retry_on_startup=True,
     task_publish_retry=False,
+    # Solo para pruebas locales sin Redis: ejecuta la tarea en el mismo proceso.
+    task_always_eager=CELERY_ALWAYS_EAGER, task_eager_propagates=False,
 )
 
 

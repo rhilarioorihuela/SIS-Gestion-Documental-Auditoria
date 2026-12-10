@@ -1,23 +1,29 @@
 # Estado de SIGEDA
 
-Versión **0.1.0**. La auditoría piloto es sintética. Siguen faltando el índice documental institucional, la matriz de correspondencia institucional, la ficha de mapeo y las instrucciones del agente documental anterior. Se usaron las cabeceras publicadas en la especificación y un generador de insumos ficticios.
+Versión **0.2.0** (10 de diciembre de 2026). Preparada para el piloto en la red local de la comisión de control.
 
-## Operativo en demostración
+## Novedades de 0.2
 
-- Inicio de sesión, alta y selección de auditoría, invitación de cuentas demo existentes y control de acceso de comisión.
-- Registro de correspondencia y numerales jerárquicos, cargos, feriados, vencimientos y ampliaciones. Una respuesta puede referirse a varios oficios y tener varias recepciones.
-- Matriz de seguimiento, evidencia revisable, cobertura manual versionada, indicadores derivados de PostgreSQL y exportaciones XLSX.
-- Almacenamiento local con SHA-256, ocurrencias, ZIP acotado, extracción PDF/DOCX/XLSX/texto y OCR local. Trabajos duraderos con avance, errores y reintento.
-- Búsqueda FTS en español, coincidencias en texto y metadatos, anclas y descarga autenticada del original.
-- Importación histórica Excel con conservación de columnas, vista previa, corrección de propuestas de recepción, confirmación idempotente, reporte de incidencias y alta de correspondencia conciliada.
+- **Operación sin modo demo:** `AUTH_MODE=local` con cuentas administradas. Incluye alta con contraseña temporal y cambio obligatorio, bloqueo por intentos, revocación de sesiones, eventos de seguridad y CLI `create-admin`/`unlock`. Solo la administración crea auditorías. La jefatura cambia roles y retira integrantes.
+- **Migración de los Excel reales:** fechas `dd.mm.aaaa` y fecha-hora, filas combinadas de EP-MC ancladas al oficio, vínculo respuesta → oficio, requerimientos con plazo, canal, recepción y SGD propuestos desde el texto libre. Las incidencias se separan en bloqueantes y advertencias.
+- **Promoción del índice histórico:** `PRC → PKG → D → REQ → REL` con tabla `legacy_codes`, documentos históricos sin original, bytes compartidos, conciliación del oficio por número y fecha, y relaciones `importada` (sin verificar). La reimportación es incremental y la exportación `indice` es compatible en 5 hojas.
+- **Base de datos:** JSONB, CHECK de estados, índices compuestos por auditoría, HNSW y trigramas (si `pg_trgm` está disponible), RLS optimizada con `(SELECT current_setting(...))` y bitácora de solo inserción (migración `0004`).
+- **Rendimiento:** la matriz y el dashboard se calculan con consultas agregadas en lugar de N+1.
+- **Operación:** `compose.lan.yaml` con Caddy y HTTPS interno, `init-env.sh`, respaldo de base y originales con rotación, cabeceras de seguridad y registros sin datos sensibles.
+- **Interfaz:** Usuarios, cambio de contraseña, gestión de integrantes, revisión de importaciones con filtros y edición de propuestas, columnas históricas en la matriz y exportación del índice.
+
+## Verificado en este equipo
+
+Consulte [TEST_RESULTS.md](TEST_RESULTS.md). Se verificó el backend contra PostgreSQL real, la suite de pruebas, RLS, la bitácora de solo inserción, el ensayo con los dos Excel institucionales y el build del frontend.
+
+## Configurado, no verificado aquí
+
+Este equipo no tiene Docker ni WSL. No se ejecutaron `docker compose up`, el proxy Caddy en la LAN, OCR con Tesseract, la prueba de humo con Playwright ni los scripts de respaldo. Los comandos para hacerlo están en [TEST_RESULTS.md](TEST_RESULTS.md#pendiente-de-ejecutar-en-el-servidor).
 
 ## Pendiente
 
-- Conciliar los archivos institucionales reales y promover el índice histórico a inventario operativo tras validar cada referencia contra sus originales.
-- Integrar OAuth de Drive para inventario real. El adaptador de solo lectura se entrega como contrato pendiente de pruebas con carpeta autorizada.
-- Habilitar, medir y validar OpenAI, evaluación asistida y recuperación híbrida. La API contiene el adaptador, almacenamiento vectorial y fusión RRF, deshabilitados en el recorrido demo. El flujo de revisión de cobertura es manual.
-- OIDC institucional, administración global de cuentas, resolución de conflictos de conciliación y clasificación automática.
-- RAR, archivos de imagen independientes, paquetes anidados y cargas de 5 GB. El desarrollo limita la carga a 64 MB por defecto y descompresión a 128 MB.
-- Medición de rendimiento y restauración coordinada de binarios para el despliegue compartido.
-
-Consulta [pruebas](TEST_RESULTS.md), [reglas](BUSINESS_RULES.md) y [siguiente iteración](ROADMAP.md).
+- OIDC institucional y MFA (requisito antes de la nube).
+- Revisión humana de las 840 relaciones históricas importadas y carga de los originales para conciliarlos por SHA-256.
+- Drive en solo lectura y OpenAI (embeddings y evaluación asistida), solo con autorización explícita.
+- RAR, imágenes independientes, paquetes anidados y cargas grandes.
+- Adaptador de almacenamiento de objetos para la nube.

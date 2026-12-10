@@ -1,4 +1,9 @@
-export interface User { id: string; name: string; email: string }
+export interface User {
+  id: string; name: string; email: string; is_admin: boolean; active: boolean; must_change_password: boolean;
+  last_login?: string | null; created?: string;
+}
+export interface Health { status: string; demo: boolean; auth_mode: string; version: string }
+export interface SecurityEvent { id: string; event: string; email: string | null; ip: string | null; created: string }
 export interface Audit { id: string; code: string; name: string; entity: string; period: string; stage: string; role: string }
 export interface Receipt { id: string; received: string | null; channel: string; sgd_codes: string[]; completeness: string; late?: boolean | null }
 export interface Letter {
@@ -11,42 +16,53 @@ export interface RequestRecord {
   id: string; letter: Letter; due: string | null; original_due: string | null; deadline: string;
   notification: Notification | null; business_days: number; items?: Item[]; responses?: Letter[]; extensions: Extension[];
 }
-export interface Item { id: string; request_id: string; parent_id: string | null; numeral: string; text: string; requirements: string[] }
+export interface Item {
+  id: string; request_id: string; parent_id: string | null; numeral: string; text: string; requirements: string[];
+  description?: string | null; legacy_status?: string | null;
+}
 export interface Assessment {
   id: string; coverage: string; missing: string; limitations: string; stale: boolean; number: number; origin: string;
 }
 export interface MatrixRow extends Item {
-  letter_number: string; due: string | null; deadline: string; assessment: Assessment | null;
-  evidence_count: number; proposed_count: number;
+  letter_number: string; request_code: string | null; due: string | null; deadline: string; assessment: Assessment | null;
+  evidence_count: number; proposed_count: number; imported_count: number; rejected_count: number;
 }
 export interface Dashboard {
   issued: number; received: number; requests: number; items: number; documents: number; indexed: number;
-  pending_jobs: number; exceptions: number; overdue: number; coverage: Record<string, number>;
+  historic_documents: number; pending_jobs: number; exceptions: number; overdue: number; coverage: Record<string, number>;
+  historic_status: Record<string, number>; relations: Record<string, number>;
   recent: Letter[]; deadlines: RequestRecord[];
 }
-export interface Occurrence { id: string; path: string; letter_id: string | null; receipt_id: string | null; package_id: string | null }
+export interface Occurrence {
+  id: string; path: string; letter_id: string | null; receipt_id: string | null; package_id: string | null;
+  legacy_code?: string | null; organized_path?: string | null;
+}
 export interface DocumentRecord {
-  id: string; name: string; sha256: string; size: number; group: string; code: string | null;
-  status: string; created: string; occurrences?: Occurrence[];
+  id: string; name: string; sha256: string | null; size: number; group: string; code: string | null;
+  status: string; created: string; occurrences?: Occurrence[]; origin?: string; kind?: string | null;
+  doc_number?: string | null; issuer?: string | null; description?: string | null;
 }
 export interface Fragment { id: string; version_id: string; text: string; anchor: string; method: string; quality: string | null }
 export interface DocumentDetail extends DocumentRecord { fragments: Fragment[] }
 export interface Evidence {
-  id: string; document_id: string; document_name: string; justification: string; state: string; chunk: Fragment | null;
+  id: string; document_id: string; document_name: string; document_code?: string | null; justification: string; state: string;
+  chunk: Fragment | null; relation_type?: string | null; confidence?: string | null; legacy_code?: string | null; legacy_state?: string | null;
 }
 export interface SearchResult { document: DocumentRecord; fragment: Fragment | null; occurrences: Occurrence[] }
 export interface Job { id: string; document_name: string; status: string; errors: string[]; attempts: number; progress: number; updated: string; queue_error?: string }
 export interface Settings {
   holidays: string[]; calendar_version: number; role: string; groups: string[];
-  storage_mode: string; drive_status: string; ai_status: string;
+  storage_mode: string; drive_status: string; ai_status: string; auth_mode: string;
 }
-export interface Member { id: string; email: string; name: string; role: string }
+export interface Member { id: string; user_id: string; email: string; name: string; role: string; active: boolean }
+export type ImportCounts = { filas: number; incidencias: number; advertencias?: number; confirmado: boolean } & Record<string, number | boolean | undefined>;
 export interface ImportBatch {
-  id: string; kind: string; filename: string; created: string;
-  counts: { filas: number; incidencias: number; confirmado: boolean; comunicaciones_creadas?: number };
-  reused?: boolean;
+  id: string; kind: string; filename: string; created: string; counts: ImportCounts; reused?: boolean;
 }
-export interface ImportRow { id: string; sheet: string; row: number; values: Record<string, unknown>; issues: string[]; proposed: Record<string, unknown> }
+export interface ImportRow {
+  id: string; sheet: string; row: number; values: Record<string, unknown>; issues: string[]; warnings: string[];
+  proposed: Record<string, unknown>;
+}
 
 export type Client = <T,>(path: string, options?: RequestInit) => Promise<T>;
 export type Downloader = (path: string, filename: string) => Promise<void>;

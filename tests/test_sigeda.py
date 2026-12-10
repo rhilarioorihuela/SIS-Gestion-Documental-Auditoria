@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from io import BytesIO
 import os
+import shutil
 import time
 from uuid import uuid4
 
@@ -64,7 +65,7 @@ def test_isolation(context):
 
 def test_imports(context):
     user, _, base, files = context
-    for kind, name in (("indice", "indice-sintetico.xlsx"), ("correspondencia", "correspondencia-sintetica.xlsx")):
+    for kind, name in (("correspondencia", "correspondencia-sintetica.xlsx"), ("indice", "indice-sintetico.xlsx")):
         def upload():
             with (files / name).open("rb") as source:
                 return user.call("POST", f"{base}/imports/{kind}", 201, files={"file": (name, source)})
@@ -74,11 +75,12 @@ def test_imports(context):
         if kind == "indice":
             assert preview["counts"]["incidencias"] == 1
             relation = next(row for row in preview["rows"] if row["values"].get("ID_RELACION") == "REL-DEMO-001")
-            assert relation["proposed"]["alcance"] == "oficio_o_pendiente"
+            assert relation["proposed"]["alcance"] == "oficio"
         else:
+            assert preview["counts"]["incidencias"] == 0 and preview["counts"]["advertencias"] >= 1
             assert preview["rows"][0]["proposed"]["recepcion"] == "2026-10-14"
             assert preview["rows"][1]["values"]["B"] is None
-            assert preview["rows"][1]["proposed"]["contexto"]["oficio_enviado"] == "015-DEMO"
+            assert preview["rows"][1]["proposed"]["contexto"]["oficio_enviado"] == "015-2026-DEMO"
             amended = user.call("PUT", f"{base}/imports/{first['id']}/rows/{preview['rows'][0]['id']}", json={
                 "received": "2026-10-15", "channel": "SGD virtual", "sgd_codes": ["SGD-REVISADO-2026"],
             })
@@ -87,11 +89,67 @@ def test_imports(context):
         confirmed = user.call("POST", f"{base}/imports/{first['id']}/confirm")
         assert confirmed["counts"]["confirmado"]
         assert user.call("POST", f"{base}/imports/{first['id']}/confirm")["counts"] == confirmed["counts"]
+        counts = confirmed["counts"]
         if kind == "correspondencia":
-            assert confirmed["counts"]["comunicaciones_creadas"] == 3
+            assert counts["comunicaciones_creadas"] == 4 and counts["vinculos_creados"] == 2
+            assert counts["requerimientos_creados"] == 2
             letters = user.call("GET", f"{base}/correspondence?direction=recibida")
             receipt = next(letter["receipts"][0] for letter in letters if letter["paper_code"] == "C2-SINT-01")
             assert receipt["received"] == "2026-10-15" and receipt["sgd_codes"] == ["SGD-REVISADO-2026"]
+            dues = {r["letter"]["paper_code"]: r["due"] for r in user.call("GET", f"{base}/requests")}
+            assert dues == {"C1-SINT-15": "2026-10-16", "C1-SINT-16": None}
+        else:
+            assert counts["oficios_conciliados"] == 1 and counts["numerales"] == 2
+            assert counts["documentos"] == 3 and counts["documentos_bytes_compartidos"] == 1
+            assert counts["relaciones"] == 2 and counts["relaciones_pendientes_clasificacion"] == 1
+            requests = user.call("GET", f"{base}/requests")
+            assert [r["legacy_code"] for r in requests if r["letter"]["paper_code"] == "C1-SINT-15"] == ["REQ-DEMO-001"]
+            matrix = user.call("GET", f"{base}/matrix")
+            imported = {row["numeral"]: row for row in matrix if row["request_code"] == "REQ-DEMO-001"}
+            assert imported["P01"]["imported_count"] == 1 and imported["P02"]["legacy_status"] == "SIN-RESPUESTA"
+            book = load_workbook(BytesIO(user.call("GET", f"{base}/exports/indice", raw=True)), read_only=True)
+            assert book.sheetnames == ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS"]
+    # Una versión modificada del índice solo incorpora códigos nuevos.
+    changed = files / "indice-v2.xlsx"
+    book = load_workbook(files / "indice-sintetico.xlsx")
+    book["PROCESAMIENTOS"].append(["PRC-DEMO-002", "2026-10-20 09:00:00"])
+    book.save(changed)
+    with changed.open("rb") as source:
+        batch = user.call("POST", f"{base}/imports/indice", 201, files={"file": ("indice-v2.xlsx", source)})
+    again = user.call("POST", f"{base}/imports/{batch['id']}/confirm")["counts"]
+    assert again["procesamientos"] == 1 and "documentos" not in again and again["codigos_existentes"] >= 9
+
+
+def test_accounts(context):
+    chief, other, _, _ = context
+    client = chief.client
+    other.call("POST", "/audits", 403, json={"code": "X-1", "name": "No", "entity": "No", "period": "2026"})
+    other.call("GET", "/admin/users", 403)
+    email = f"qa-{uuid4().hex[:8]}@entidad.test"
+    created = chief.call("POST", "/admin/users", 201, json={"email": email, "name": "Cuenta de Prueba"})
+    temporary = created["temporary_password"]
+    assert temporary and "password_hash" not in created["user"]
+    login = client.post("/auth/login", json={"email": email, "password": temporary}).json()
+    headers = {"Authorization": f"Bearer {login['token']}"}
+    assert client.get("/audits", headers=headers).status_code == 403
+    assert client.get("/auth/me", headers=headers).json()["must_change_password"]
+    weak = client.post("/auth/password", headers=headers, json={"current": temporary, "new": "corta"})
+    assert weak.status_code == 422
+    changed = client.post("/auth/password", headers=headers, json={"current": temporary, "new": "Comision-Control#2026"})
+    assert changed.status_code == 200
+    assert client.get("/audits", headers=headers).status_code == 401  # token anterior revocado
+    fresh = {"Authorization": f"Bearer {changed.json()['token']}"}
+    assert client.get("/audits", headers=fresh).json() == []
+    for _ in range(5):
+        assert client.post("/auth/login", json={"email": email, "password": "Incorrecta-123!"}).status_code == 401
+    assert client.post("/auth/login", json={"email": email, "password": "Comision-Control#2026"}).status_code == 423
+    user_id = created["user"]["id"]
+    chief.call("PUT", f"/admin/users/{user_id}", json={"name": "Cuenta de Prueba", "is_admin": False, "active": False})
+    assert client.get("/audits", headers=fresh).status_code == 401
+    reset = chief.call("POST", f"/admin/users/{user_id}/reset-password")
+    assert reset["temporary_password"] and reset["user"]["must_change_password"]
+    events = chief.call("GET", "/admin/security-events")
+    assert any(event["event"] == "cuenta_bloqueada" and event["email"] == email for event in events)
 
 
 def test_vertical_documentary_workflow(context):
@@ -151,7 +209,7 @@ def test_vertical_documentary_workflow(context):
             time.sleep(0.5)
         pytest.fail("El procesamiento no alcanzó un estado final.")
     job = wait(package["job"]["id"])
-    assert job["status"] == "completo", job
+    assert job["status"] == "completo" or (os.environ.get("SIGEDA_SKIP_OCR") and job["status"] == "parcial"), job
     duplicate = upload("acta-digital.pdf", extra_receipt["id"])
     assert wait(duplicate["job"]["id"])["status"] == "completo"
     source_id = duplicate["document"]["id"]
@@ -159,7 +217,8 @@ def test_vertical_documentary_workflow(context):
     assert len(document["occurrences"]) == 2
     assert document["fragments"][0]["anchor"] == "Página 1"
     search = user.call("POST", f"{base}/search", json={"query": "2745678"})
-    assert any(entry["fragment"] and entry["fragment"]["method"] == "ocr" for entry in search["results"])
+    if shutil.which("tesseract") or not os.environ.get("SIGEDA_SKIP_OCR"):
+        assert any(entry["fragment"] and entry["fragment"]["method"] == "ocr" for entry in search["results"])
     assert any(entry["document"]["id"] == source_id for entry in search["results"])
     for literal, anchor in (("SUPERVISIONFICTICIA", "Párrafo"), ("PLANILLASINTETICA", "Inversiones")):
         matches = user.call("POST", f"{base}/search", json={"query": literal})["results"]
@@ -178,8 +237,8 @@ def test_vertical_documentary_workflow(context):
     matrix = user.call("GET", f"{base}/matrix")
     monitored = next(row for row in matrix if row["id"] == ids[0])
     assert monitored["assessment"]["stale"] and monitored["evidence_count"] == 1
-    assert user.call("GET", f"{base}/dashboard")["items"] == 31
+    assert user.call("GET", f"{base}/dashboard")["items"] == 31 + 2
     assert user.call("GET", f"{base}/documents/{source_id}/source", raw=True).startswith(b"%PDF")
     other.call("GET", f"{base}/documents/{source_id}/source", 404)
     matrix_file = user.call("GET", f"{base}/exports/matriz", raw=True)
-    assert load_workbook(BytesIO(matrix_file), read_only=True).active.max_row == 32
+    assert load_workbook(BytesIO(matrix_file), read_only=True).active.max_row == 34

@@ -1,20 +1,29 @@
 # Despliegue y persistencia
 
-Compose mantiene volúmenes para PostgreSQL, Redis, originales locales y staging. Los respaldos de PostgreSQL requieren su copia correspondiente del volumen `demo` si incluyen documentos cargados localmente. Para una instantánea coherente, pausa las escrituras y el worker durante el respaldo de ambos conjuntos y valida sus SHA-256 después de restaurar.
+Compose mantiene volúmenes para PostgreSQL, Redis, originales (`demo`, montado en `/storage`) y staging. El procedimiento completo de operación con la comisión, con HTTPS, cuentas, respaldos, actualización y rotación de secretos, está en [OPERACION_LOCAL.md](OPERACION_LOCAL.md). Las alternativas de nube están en [CLOUD_OPTIONS.md](CLOUD_OPTIONS.md).
 
 ```sh
-bash scripts/backup-db.sh
+bash scripts/backup.sh                                     # base + originales + SHA-256 + rotación
 bash scripts/restore-db.sh backups/ARCHIVO.dump sigeda_restore_validacion
+bash scripts/restore-storage.sh backups/sigeda-storage-ARCHIVO.tar.gz
 ```
 
-El segundo comando crea una base nueva, valida la migración, pgvector y el conteo de auditorías. Rechaza nombres de destino fuera del prefijo de restauración y falla si ya existe una base con ese nombre. No cambia la conexión de la aplicación. Los roles deben existir en el clúster de restauración. El dump y los archivos de evidencia deben almacenarse con permisos restringidos. Redis puede reconstruirse mediante reenvío de jobs pendientes.
+`restore-db.sh` crea una base nueva y valida la migración, pgvector y el conteo de auditorías. No cambia la conexión de la aplicación. `restore-storage.sh` no sobrescribe objetos existentes, porque los objetos son inmutables y se nombran por su SHA-256. Para una instantánea coherente, respalde fuera del horario de carga.
 
-## Paso hacia una VM
+## Variables relevantes
 
-Conserva PostgreSQL 17 con pgvector, Redis y un worker separado. Usa TLS, identidades, gestor de secretos, discos persistentes y respaldos verificados. Configura un proxy con límites de tamaño y tiempo coherentes con las pruebas de carga. Las credenciales de demostración y la publicación local de Compose son exclusivas del entorno sintético. Con `DEMO_MODE=false`, SIGEDA bloquea la autenticación hasta incorporar OIDC.
+| Variable | Uso |
+| --- | --- |
+| `DEMO_MODE` | `true` siembra cuentas sintéticas. Use `false` con la comisión. |
+| `AUTH_MODE` | `demo`, `local` (cuentas de SIGEDA) u `oidc` (pendiente). Si está vacía, depende de `DEMO_MODE`. |
+| `JWT_SECRET` | Al menos 32 caracteres. Fuera de demo se rechaza el valor de ejemplo. |
+| `SESSION_HOURS`, `MAX_FAILED_LOGINS`, `LOCKOUT_MINUTES` | Duración de la sesión y política de bloqueo. |
+| `API_DOCS` | Expone `/api/docs`. Por defecto solo en demo. |
+| `API_WORKERS` | Procesos de Uvicorn (2 por defecto). |
+| `SIGEDA_HOST`, `SIGEDA_BIND` | Nombre o IP y dirección de escucha de Caddy en `compose.lan.yaml`. |
 
 ## Identidad y proveedores
 
-- Google OIDC deberá validar firma, emisor, audiencia, vencimiento, vínculo con cuenta institucional y membresía de auditoría. La autorización documental usa un flujo separado.
-- Drive debe usar una credencial de solo lectura y una raíz aprobada por auditoría. El adaptador verifica pertenencia antes de descargar bloques. Está pendiente el flujo de configuración OAuth, inventario de carpetas y conciliación UI. Mantén los tokens fuera del repositorio.
-- OpenAI se mantiene deshabilitado. El contrato utiliza `OPENAI_API_KEY`, `OPENAI_MODEL` y `EMBEDDING_MODEL`. Antes de habilitarlo hacen falta aprobación de la auditoría, política de minimización, presupuesto y medición del consumo. La facturación depende del modelo y uso; una suscripción de ChatGPT es independiente del servicio API.
+- OIDC deberá validar la firma, el emisor, la audiencia, el vencimiento, la cuenta institucional y la membresía de la auditoría.
+- Drive debe usar una credencial de solo lectura y una raíz aprobada por auditoría. Mantenga los tokens fuera del repositorio.
+- OpenAI permanece deshabilitado. Antes de habilitarlo se requieren la aprobación de la auditoría, una política de minimización, presupuesto y medición del consumo.

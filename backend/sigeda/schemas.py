@@ -18,6 +18,29 @@ class Login(Input):
     password: Annotated[str, Field(min_length=1, max_length=150)]
 
 
+Email = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, min_length=5, max_length=250,
+                                         pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
+Secret = Annotated[str, Field(min_length=1, max_length=128)]
+
+
+class PasswordChange(Input):
+    current: Secret
+    new: Secret
+
+
+class UserInput(Input):
+    email: Email
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
+    is_admin: bool = False
+    password: Secret | None = None
+
+
+class UserEdit(Input):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
+    is_admin: bool
+    active: bool
+
+
 class AuditInput(Input):
     code: Annotated[Code, Field(max_length=40)]
     name: Short
@@ -25,9 +48,20 @@ class AuditInput(Input):
     period: Annotated[Code, Field(max_length=60)]
 
 
+class AuditEdit(Input):
+    name: Short
+    entity: Short
+    period: Annotated[Code, Field(max_length=60)]
+    stage: Annotated[Code, Field(max_length=40)]
+
+
 class MemberInput(Input):
     email: Short
     role: Literal["jefe", "integrante"] = "integrante"
+
+
+class MemberEdit(Input):
+    role: Literal["jefe", "integrante"]
 
 
 class CalendarInput(Input):
@@ -59,6 +93,9 @@ class ImportProposal(Input):
     received: date | None = None
     channel: str = Field(default="", max_length=60)
     sgd_codes: list[Code] = Field(default_factory=list, max_length=20)
+    link_kind: Literal["responde", "complementa", "solicita_ampliacion", "concede_ampliacion", "adjunta",
+                       "reitera", "referencia"] | None = None
+    requerimiento: bool | None = None
 
 
 class ItemInput(Input):

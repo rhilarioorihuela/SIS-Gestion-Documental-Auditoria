@@ -62,7 +62,17 @@ def register_document(ctx, stream, name, group):
             .on_conflict_do_nothing(index_elements=["audit_id", "sha256"]).returning(m.Document.id)
         )
         if document_id is None:
-            return ctx.db.scalar(ctx.query(m.Document).where(m.Document.sha256 == sha))
+            existing = ctx.db.scalar(ctx.query(m.Document).where(m.Document.sha256 == sha).with_for_update())
+            has_version = ctx.db.scalar(ctx.query(m.Version).where(m.Version.document_id == existing.id)
+                                        .with_only_columns(m.Version.id).limit(1))
+            if not has_version:
+                # Registro histórico del índice cuyo original llega ahora: se concilia por SHA-256 real.
+                ctx.add(m.Version, document_id=existing.id, sha256=sha, storage_key=key)
+                if existing.status == "historico":
+                    existing.status = "pendiente"
+                if not existing.size:
+                    existing.size = size
+            return existing
         ctx.add(m.Version, document_id=document_id, sha256=sha, storage_key=key)
         return ctx.get(m.Document, document_id)
 

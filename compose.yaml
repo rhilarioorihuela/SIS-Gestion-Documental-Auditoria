@@ -4,6 +4,11 @@ x-app: &app
   REDIS_URL: redis://redis:6379/0
   JWT_SECRET: ${JWT_SECRET:-sigeda-local-demo-change-this-before-sharing}
   DEMO_MODE: ${DEMO_MODE:-true}
+  AUTH_MODE: ${AUTH_MODE:-}
+  SESSION_HOURS: ${SESSION_HOURS:-8}
+  MAX_FAILED_LOGINS: ${MAX_FAILED_LOGINS:-5}
+  LOCKOUT_MINUTES: ${LOCKOUT_MINUTES:-15}
+  API_DOCS: ${API_DOCS:-}
   STORAGE_DIR: /storage
   TMPDIR: /staging
   OCR_LANGUAGE: ${OCR_LANGUAGE:-spa}
@@ -22,6 +27,7 @@ services:
       interval: 3s
       timeout: 4s
       retries: 25
+    restart: unless-stopped
     networks: [data]
   redis:
     image: redis:7.4.5-alpine
@@ -33,9 +39,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 15
+    restart: unless-stopped
     networks: [data]
   migrate:
-    image: sigeda-backend:0.1
+    image: sigeda-backend:0.2
     build: ./backend
     command: ["python", "-m", "sigeda.bootstrap"]
     environment:
@@ -49,14 +56,16 @@ services:
         condition: service_healthy
     networks: [data]
   backend:
-    image: sigeda-backend:0.1
-    command: ["uvicorn", "sigeda.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    image: sigeda-backend:0.2
+    command: ["uvicorn", "sigeda.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "${API_WORKERS:-2}", "--proxy-headers", "--forwarded-allow-ips", "*", "--no-server-header"]
     environment:
       <<: *app
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
       GOOGLE_DRIVE_ACCESS_TOKEN: ${GOOGLE_DRIVE_ACCESS_TOKEN:-}
+    mem_limit: 1g
+    restart: unless-stopped
     volumes:
       - demo:/storage
       - staging:/staging
@@ -72,7 +81,7 @@ services:
       retries: 15
     networks: [data, web]
   worker:
-    image: sigeda-backend:0.1
+    image: sigeda-backend:0.2
     command: ["celery", "-A", "sigeda.worker:celery", "worker", "--loglevel=WARNING", "--concurrency=1", "--max-memory-per-child=350000"]
     environment: *app
     volumes:
@@ -80,6 +89,7 @@ services:
       - staging:/staging
     mem_limit: 768m
     cpus: 1.5
+    restart: unless-stopped
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -92,7 +102,9 @@ services:
       retries: 8
     networks: [data]
   frontend:
+    image: sigeda-frontend:0.2
     build: ./frontend
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:80"
     depends_on:

@@ -25,6 +25,9 @@ const states: Record<string, [string, string]> = {
   emitida: ['Emitida', 'teal'], recibida: ['Recibida', 'blue'], error: ['Con error', 'rose'],
   procesando: ['Procesando', 'blue'], confirmada: ['Confirmada', 'green'],
   propuesta: ['Propuesta', 'amber'], rechazada: ['Rechazada', 'rose'], desactualizada: ['Por actualizar', 'amber'],
+  importada: ['Importada · sin verificar', 'violet'], historico: ['Histórico · sin original', 'slate'],
+  'RESPUESTA-IDENTIFICADA': ['Hist.: respuesta identificada', 'teal'], 'RESPUESTA-PARCIAL': ['Hist.: respuesta parcial', 'amber'],
+  'SIN-RESPUESTA': ['Hist.: sin respuesta', 'rose'], activa: ['Activa', 'green'], inactiva: ['Inactiva', 'slate'],
 };
 
 export function Badge({ value }: { value: string }) {

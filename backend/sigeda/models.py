@@ -3,9 +3,10 @@ from uuid import uuid4
 
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
-    JSON, BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey,
-    ForeignKeyConstraint, Index, Integer, String, Text, UniqueConstraint,
+    BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey,
+    ForeignKeyConstraint, Integer, String, Text, UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -44,6 +45,8 @@ class Audit(Entity, Base):
     entity: Mapped[str] = mapped_column(String(250))
     period: Mapped[str] = mapped_column(String(60))
     stage: Mapped[str] = mapped_column(String(40), default="Ejecución")
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class User(Entity, Base):
@@ -51,6 +54,30 @@ class User(Entity, Base):
     email: Mapped[str] = mapped_column(String(250), unique=True)
     name: Mapped[str] = mapped_column(String(150))
     password_hash: Mapped[str] = mapped_column(Text)
+    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    token_version: Mapped[int] = mapped_column(Integer, default=1)
+    password_changed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+PRIVATE_USER_FIELDS = ("password_hash", "failed_attempts", "locked_until", "token_version")
+
+
+class SecurityEvent(Entity, Base):
+    """Bitácora global de autenticación y administración de cuentas (solo inserción)."""
+
+    __tablename__ = "security_events"
+    user_id: Mapped[str | None] = mapped_column(String(36))
+    email: Mapped[str | None] = mapped_column(String(250))
+    event: Mapped[str] = mapped_column(String(60))
+    ip: Mapped[str | None] = mapped_column(String(64))
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class Member(Scoped, Base):
@@ -61,6 +88,7 @@ class Member(Scoped, Base):
     )
     user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
     role: Mapped[str] = mapped_column(String(20))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 GROUPS = [
@@ -73,11 +101,14 @@ GROUPS = [
 class Settings(Scoped, Base):
     __tablename__ = "audit_settings"
     __table_args__ = scoped(UniqueConstraint("audit_id"))
-    holidays: Mapped[list] = mapped_column(JSON, default=list)
+    holidays: Mapped[list] = mapped_column(JSONB, default=list)
     calendar_version: Mapped[int] = mapped_column(Integer, default=1)
-    groups: Mapped[list] = mapped_column(JSON, default=lambda: GROUPS.copy())
+    groups: Mapped[list] = mapped_column(JSONB, default=lambda: GROUPS.copy())
     drive_root: Mapped[str | None] = mapped_column(String(150))
     ai_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+LINK_KINDS = ("responde", "complementa", "solicita_ampliacion", "concede_ampliacion", "adjunta", "reitera", "referencia")
 
 
 class Correspondence(Scoped, Base):
@@ -93,6 +124,8 @@ class Correspondence(Scoped, Base):
     unit: Mapped[str | None] = mapped_column(String(250))
     reference: Mapped[str | None] = mapped_column(String(250))
     comment: Mapped[str] = mapped_column(Text, default="")
+    created: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=now)
+    created_by: Mapped[str | None] = mapped_column(String(36))
 
 
 class CorrespondenceLink(Scoped, Base):
@@ -133,7 +166,9 @@ class Item(Scoped, Base):
     numeral: Mapped[str] = mapped_column(String(40))
     text: Mapped[str] = mapped_column(Text)
     position: Mapped[int] = mapped_column(Integer, default=0)
-    revisions: Mapped[list] = mapped_column(JSON, default=list)
+    revisions: Mapped[list] = mapped_column(JSONB, default=list)
+    description: Mapped[str | None] = mapped_column(Text)
+    legacy_status: Mapped[str | None] = mapped_column(String(40))
 
 
 class ItemRequirement(Scoped, Base):
@@ -143,17 +178,27 @@ class ItemRequirement(Scoped, Base):
     text: Mapped[str] = mapped_column(Text)
 
 
+DOCUMENT_STATES = ("pendiente", "procesando", "completo", "parcial", "error", "historico")
+
+
 class Document(Scoped, Base):
     __tablename__ = "documents"
     __table_args__ = scoped(UniqueConstraint("audit_id", "sha256"))
     name: Mapped[str] = mapped_column(String(250))
-    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), index=True)
     size: Mapped[int] = mapped_column(BigInteger)
     mime: Mapped[str] = mapped_column(String(100))
     group: Mapped[str] = mapped_column(String(80))
     code: Mapped[str | None] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(20), default="pendiente")
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    origin: Mapped[str] = mapped_column(String(20), default="carga")
+    kind: Mapped[str | None] = mapped_column(String(160))
+    doc_number: Mapped[str | None] = mapped_column(String(250))
+    doc_date: Mapped[date | None] = mapped_column(Date)
+    issuer: Mapped[str | None] = mapped_column(String(250))
+    description: Mapped[str | None] = mapped_column(Text)
+    parent_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class Version(Scoped, Base):
@@ -181,7 +226,7 @@ class Notification(Scoped, Base):
     effective: Mapped[date] = mapped_column(Date)
     channel: Mapped[str] = mapped_column(String(60))
     reference: Mapped[str] = mapped_column(String(150), default="")
-    revisions: Mapped[list] = mapped_column(JSON, default=list)
+    revisions: Mapped[list] = mapped_column(JSONB, default=list)
 
 
 class Extension(Scoped, Base):
@@ -201,16 +246,23 @@ class Receipt(Scoped, Base):
     letter_id: Mapped[str] = mapped_column(String(36), index=True)
     received: Mapped[date | None] = mapped_column(Date)
     channel: Mapped[str] = mapped_column(String(60))
-    sgd_codes: Mapped[list] = mapped_column(JSON, default=list)
+    sgd_codes: Mapped[list] = mapped_column(JSONB, default=list)
     completeness: Mapped[str] = mapped_column(String(20), default="parcial")
 
 
 class Package(Scoped, Base):
     __tablename__ = "packages"
     __table_args__ = scoped(ref("document_id", "documents"))
-    document_id: Mapped[str] = mapped_column(String(36), index=True)
+    document_id: Mapped[str | None] = mapped_column(String(36), index=True)
     code: Mapped[str | None] = mapped_column(String(80))
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    name: Mapped[str | None] = mapped_column(Text)
+    kind: Mapped[str | None] = mapped_column(String(20))
+    source_path: Mapped[str | None] = mapped_column(Text)
+    sha256: Mapped[str | None] = mapped_column(String(64))
+    legacy_status: Mapped[str | None] = mapped_column(String(40))
+    observation: Mapped[str | None] = mapped_column(Text)
+    run_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class Occurrence(Scoped, Base):
@@ -225,6 +277,13 @@ class Occurrence(Scoped, Base):
     receipt_id: Mapped[str | None] = mapped_column(String(36))
     package_id: Mapped[str | None] = mapped_column(String(36))
     path: Mapped[str] = mapped_column(Text)
+    legacy_code: Mapped[str | None] = mapped_column(String(40))
+    organized_path: Mapped[str | None] = mapped_column(Text)
+    legacy_status: Mapped[str | None] = mapped_column(String(40))
+    observation: Mapped[str | None] = mapped_column(Text)
+
+
+JOB_STATES = ("pendiente", "procesando", "completo", "parcial", "error", "cancelado")
 
 
 class Job(Scoped, Base):
@@ -238,7 +297,7 @@ class Job(Scoped, Base):
     package_id: Mapped[str | None] = mapped_column(String(36))
     status: Mapped[str] = mapped_column(String(20), default="pendiente")
     attempts: Mapped[int] = mapped_column(Integer, default=0)
-    errors: Mapped[list] = mapped_column(JSON, default=list)
+    errors: Mapped[list] = mapped_column(JSONB, default=list)
     progress: Mapped[int] = mapped_column(Integer, default=0)
     updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -278,6 +337,10 @@ class Embedding(Scoped, Base):
     vector: Mapped[list] = mapped_column(VECTOR(1536))
 
 
+EVIDENCE_STATES = ("propuesta", "importada", "confirmada", "rechazada")
+RELATION_TYPES = ("DIRECTA", "PARCIAL", "COMPLEMENTARIA", "REFERENCIAL", "NO_DETERMINADA")
+
+
 class Evidence(Scoped, Base):
     __tablename__ = "request_item_evidence"
     __table_args__ = scoped(
@@ -301,6 +364,14 @@ class Evidence(Scoped, Base):
     state: Mapped[str] = mapped_column(String(20), default="propuesta")
     reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    relation_type: Mapped[str | None] = mapped_column(String(30))
+    confidence: Mapped[str | None] = mapped_column(String(10))
+    legacy_code: Mapped[str | None] = mapped_column(String(40))
+    legacy_type: Mapped[str | None] = mapped_column(String(40))
+    legacy_state: Mapped[str | None] = mapped_column(String(40))
+
+
+COVERAGE = ("completa", "parcial", "sin_evidencia", "no_evaluable", "no_aplicable_propuesta")
 
 
 class Assessment(Scoped, Base):
@@ -313,11 +384,28 @@ class Assessment(Scoped, Base):
     coverage: Mapped[str] = mapped_column(String(30))
     missing: Mapped[str] = mapped_column(Text, default="")
     limitations: Mapped[str] = mapped_column(Text, default="")
-    citations: Mapped[list] = mapped_column(JSON, default=list)
+    citations: Mapped[list] = mapped_column(JSONB, default=list)
     author_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     origin: Mapped[str] = mapped_column(String(30), default="manual")
     stale: Mapped[bool] = mapped_column(Boolean, default=False)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ProcessingRun(Scoped, Base):
+    """Procesamientos históricos (PRC) y futuros lotes de ingesta."""
+
+    __tablename__ = "processing_runs"
+    __table_args__ = scoped(UniqueConstraint("audit_id", "code"))
+    code: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[str | None] = mapped_column(String(60))
+    started: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    origin_code: Mapped[str | None] = mapped_column(String(60))
+    rules_version: Mapped[str | None] = mapped_column(String(250))
+    status: Mapped[str | None] = mapped_column(String(40))
+    backup_location: Mapped[str | None] = mapped_column(Text)
+    summary: Mapped[str | None] = mapped_column(Text)
+    counts: Mapped[dict] = mapped_column(JSONB, default=dict)
 
 
 class ImportBatch(Scoped, Base):
@@ -326,7 +414,7 @@ class ImportBatch(Scoped, Base):
     kind: Mapped[str] = mapped_column(String(25))
     sha256: Mapped[str] = mapped_column(String(64))
     filename: Mapped[str] = mapped_column(String(250))
-    counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    counts: Mapped[dict] = mapped_column(JSONB, default=dict)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
@@ -338,9 +426,29 @@ class ImportRow(Scoped, Base):
     batch_id: Mapped[str] = mapped_column(String(36), index=True)
     sheet: Mapped[str] = mapped_column(String(100))
     row: Mapped[int] = mapped_column(Integer)
-    values: Mapped[dict] = mapped_column(JSON)
-    issues: Mapped[list] = mapped_column(JSON, default=list)
-    proposed: Mapped[dict] = mapped_column(JSON, default=dict)
+    values: Mapped[dict] = mapped_column(JSONB)
+    issues: Mapped[list] = mapped_column(JSONB, default=list)
+    warnings: Mapped[list] = mapped_column(JSONB, default=list)
+    proposed: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+LEGACY_KINDS = ("PKG", "D", "REQ", "REL", "PRC")
+
+
+class LegacyCode(Scoped, Base):
+    """Correspondencia permanente entre códigos históricos y entidades internas."""
+
+    __tablename__ = "legacy_codes"
+    __table_args__ = scoped(
+        UniqueConstraint("audit_id", "kind", "code"),
+        CheckConstraint("kind IN ('PKG', 'D', 'REQ', 'REL', 'PRC')"),
+    )
+    kind: Mapped[str] = mapped_column(String(5))
+    code: Mapped[str] = mapped_column(String(80))
+    entity_table: Mapped[str] = mapped_column(String(60))
+    entity_id: Mapped[str] = mapped_column(String(36))
+    batch_id: Mapped[str | None] = mapped_column(String(36))
+    row: Mapped[int | None] = mapped_column(Integer)
 
 
 class AuditLog(Scoped, Base):
@@ -350,3 +458,4 @@ class AuditLog(Scoped, Base):
     action: Mapped[str] = mapped_column(String(60))
     target: Mapped[str] = mapped_column(String(36))
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    details: Mapped[dict] = mapped_column(JSONB, default=dict)

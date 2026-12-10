@@ -1,28 +1,52 @@
 from contextlib import asynccontextmanager
+import logging
+import time
+from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from . import models as m
-from .config import DEMO_MODE, JWT_SECRET, Session
-from .schemas import Login
-from .security import password_hash, session, token, verify_password
-from .workflow import Account, api, audits, row
-from . import documents, imports
+from .config import AUTH_MODE, DEMO_MODE, JWT_SECRET, Session, flag
+from .workflow import api, audits
+from . import accounts, documents, imports  # noqa: F401  (registran rutas)
+
+logger = logging.getLogger("sigeda.http")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+WEAK_SECRETS = {"sigeda-local-demo-change-this-before-sharing"}
 
 
 @asynccontextmanager
 async def lifespan(app):
     if len(JWT_SECRET) < 32:
         raise RuntimeError("JWT_SECRET debe contener al menos 32 caracteres.")
+    if not DEMO_MODE and JWT_SECRET in WEAK_SECRETS:
+        raise RuntimeError("Genere un JWT_SECRET propio antes de operar fuera del modo demo (scripts/init-env.sh).")
     yield
 
 
-app = FastAPI(title="SIGEDA", version="0.1.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
-DUMMY_PASSWORD_HASH = password_hash("usuario-inexistente")
+docs = flag("API_DOCS", "true" if DEMO_MODE else "false")
+app = FastAPI(title="SIGEDA", version="0.2.0", lifespan=lifespan,
+              docs_url="/api/docs" if docs else None, redoc_url=None,
+              openapi_url="/api/openapi.json" if docs else None)
+
+
+@app.middleware("http")
+async def observe(request: Request, call_next):
+    """Registra método, ruta, estado y duración sin cuerpos, parámetros ni credenciales."""
+    started = time.perf_counter()
+    request_id = request.headers.get("x-request-id", "")[:64] or uuid4().hex
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    if request.url.path != "/api/v1/health":
+        logger.info("%s %s %s %.0fms id=%s", request.method, request.url.path, response.status_code,
+                    (time.perf_counter() - started) * 1000, request_id)
+    return response
 
 
 @app.exception_handler(IntegrityError)
@@ -40,27 +64,9 @@ def invalid(request: Request, error: RequestValidationError):
 def health():
     with Session.begin() as db:
         db.execute(text("SELECT 1 FROM audits LIMIT 1"))
-    return {"status": "ok", "demo": DEMO_MODE}
-
-
-@api.post("/auth/login")
-def login(data: Login, db=Depends(session)):
-    if not DEMO_MODE:
-        raise HTTPException(503, "La autenticación institucional está pendiente de implementación.")
-    user = db.scalar(select(m.User).where(m.User.email == data.email.lower()))
-    valid = verify_password(data.password, user.password_hash if user else DUMMY_PASSWORD_HASH)
-    if user is None or not valid:
-        raise HTTPException(401, "Correo o contraseña incorrectos.")
-    return {"token": token(user.id), "user": row(user, ("password_hash",))}
-
-
-@api.get("/auth/me")
-def me(user_id: Account, db=Depends(session)):
-    user = db.get(m.User, user_id)
-    if user is None:
-        raise HTTPException(401, "La cuenta no está disponible.")
-    return row(user, ("password_hash",))
+    return {"status": "ok", "demo": DEMO_MODE, "auth_mode": AUTH_MODE, "version": app.version}
 
 
 app.include_router(api)
+app.include_router(accounts.router)
 app.include_router(audits)

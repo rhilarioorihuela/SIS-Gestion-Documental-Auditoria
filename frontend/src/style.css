@@ -148,6 +148,9 @@ tbody tr:hover { background: #fafcfc; }
 .badge-blue { background: #e8effc; color: #355b99; }
 .badge-rose { background: #fbe9e9; color: #963944; }
 .badge-slate { background: #edf2f5; color: #506977; }
+.badge-violet { background: #efeafa; color: #67478f; }
+.secret-box { font-family: ui-monospace, Consolas, monospace; font-size: 15px; padding: 10px 12px; border: 1px dashed var(--border); border-radius: 8px; background: #f7fafb; user-select: all; word-break: break-all; }
+.row-actions { display: flex; gap: 10px; flex-wrap: wrap; }
 .pagination { display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 8px 15px; font-size: 12px; border-top: 1px solid var(--border); color: var(--muted); }
 
 .toolbar { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; padding: 14px 16px; }
@@ -287,3 +290,4 @@ select { max-width: 100%; }
   .form-grid { grid-template-columns: 1fr; }
   .recent-card .button { white-space: normal; text-align: center; }
 }
+.check-field { display: flex; align-items: center; gap: 8px; font-size: 13px; margin: 6px 0; }

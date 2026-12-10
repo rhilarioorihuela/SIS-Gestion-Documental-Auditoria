@@ -9,6 +9,7 @@ const coverage = [
   { id: 'sin_evidencia', label: 'Sin evidencia', color: '#d77472' },
   { id: 'no_evaluable', label: 'No evaluable', color: '#5877a1' },
   { id: 'no_aplicable_propuesta', label: 'No aplicable · propuesta', color: '#9a7ab4' },
+  { id: 'desactualizada', label: 'Por actualizar (nueva entrega)', color: '#c9a86a' },
   { id: 'pendiente', label: 'Pendiente de evaluación', color: '#dce5e9' },
 ];
 
@@ -26,10 +27,13 @@ function Coverage({ data }: { data: Metrics }) {
       <div className="donut" style={{ background: segments.length ? `conic-gradient(${segments.join(', ')})` : '#e4ebee' }}>
         <div><strong>{data.items}</strong><span>numerales</span></div>
       </div>
-      <ul className="legend">{entries.filter(({ id, count }) => count || id !== 'no_aplicable_propuesta').map((entry) => <li key={entry.id}>
+      <ul className="legend">{entries.filter(({ id, count }) => count || !['no_aplicable_propuesta', 'desactualizada'].includes(id)).map((entry) => <li key={entry.id}>
         <span className="legend-dot" style={{ background: entry.color }} /><span>{entry.label}</span><strong>{entry.count}</strong>
       </li>)}</ul>
     </div>
+    {Object.keys(data.historic_status).some((key) => key !== 'sin_estado') && <p className="muted" style={{ padding: '0 18px' }}>
+      Estado histórico importado (no verificado): {Object.entries(data.historic_status).filter(([key]) => key !== 'sin_estado')
+        .map(([key, count]) => `${key.toLowerCase().replace(/-/g, ' ')} ${count}`).join(' · ')}</p>}
     <footer className="card-footer"><a href="#/matriz">Abrir matriz de seguimiento <ArrowRight size={15} /></a></footer>
   </section>;
 }
@@ -58,7 +62,7 @@ export function DashboardPage({ api, base }: PageContext) {
           { label: 'Oficios emitidos', value: data.issued, note: `${data.requests} requerimientos registrados`, icon: Send, tone: 'teal', link: 'emitida' },
           { label: 'Respuestas recibidas', value: data.received, note: 'Comunicaciones de la entidad', icon: ArrowDownLeft, tone: 'blue', link: 'recibida' },
           { label: 'Puntos solicitados', value: data.items, note: 'Numerales y subnumerales', icon: ClipboardList, tone: 'amber', link: 'matriz' },
-          { label: 'Documentos registrados', value: data.documents, note: `${data.indexed} procesados`, icon: FileStack, tone: 'violet', link: 'repositorio' },
+          { label: 'Documentos registrados', value: data.documents, note: `${data.indexed} procesados${data.historic_documents ? ` · ${data.historic_documents} históricos sin original` : ''}`, icon: FileStack, tone: 'violet', link: 'repositorio' },
         ].map(({ label, value, note, icon: Icon, tone, link }) => <a href={`#/${link}`} className="card metric" key={label}>
           <div className="metric-head"><span className={`metric-icon ${tone}`}><Icon size={19} /></span><ArrowUpRight size={16} className="metric-arrow" /></div>
           <span className="metric-label">{label}</span><strong>{value}</strong><span className="metric-note">{note}</span>

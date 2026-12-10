@@ -4,7 +4,7 @@ import os
 
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, select, text
+from sqlalchemy import create_engine, func, select, text, update
 from sqlalchemy.orm import Session
 
 from . import models as m
@@ -27,10 +27,23 @@ def bootstrap():
         with Session(engine) as db, db.begin():
             if db.scalar(select(m.User.id).where(m.User.email == "jefe@sigeda.demo")) is None:
                 seed(db)
+            else:
+                # Instalaciones demo previas a 0.2: la jefatura sintética administra cuentas.
+                db.execute(update(m.User).where(m.User.email == "jefe@sigeda.demo").values(is_admin=True))
+    else:
+        with Session(engine) as db:
+            demo = db.scalar(select(func.count()).select_from(m.User).where(m.User.email.like("%@sigeda.demo")))
+            admins = db.scalar(select(func.count()).select_from(m.User).where(m.User.is_admin, m.User.active))
+        if demo:
+            print("ADVERTENCIA: existen cuentas de demostración (@sigeda.demo). Desactívelas o use una base nueva.")
+        if not admins:
+            print("No hay cuentas de administración. Ejecute: docker compose run --rm migrate "
+                  "python -m sigeda.cli create-admin --email <correo> --name \"<nombre>\"")
 
 
 def seed(db):
-    chief = m.User(name="María Torres", email="jefe@sigeda.demo", password_hash=password_hash("SigedaDemo2026!"))
+    chief = m.User(name="María Torres", email="jefe@sigeda.demo", password_hash=password_hash("SigedaDemo2026!"),
+                   is_admin=True)
     examiner = m.User(name="Diego Salazar", email="integrante@sigeda.demo", password_hash=password_hash("SigedaDemo2026!"))
     pilot = m.Audit(code="AUD-001", name="Auditoría de desempeño", entity="Gobierno Regional de Demostración", period="2025–2026")
     secondary = m.Audit(code="AUD-002", name="Auditoría de gestión administrativa", entity="Municipalidad de Demostración", period="2026")

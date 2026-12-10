@@ -1,27 +1,47 @@
 # Resultados de pruebas
 
-Validación con datos sintéticos en Codex Cloud, el 3 de diciembre de 2026.
+## Versión 0.2.0 — 10 de diciembre de 2026
+
+Equipo Windows 11 sin Docker. PostgreSQL 16.2 portable con pgvector, sin `pg_trgm`. La migración lo detecta y omite los índices de trigramas. Uvicorn local con Celery en modo *eager* y Node 22.16.
 
 | Comprobación | Resultado |
 | --- | --- |
-| Arranque sobre volúmenes nuevos | Cinco servicios saludables. Alembic y seed completados, revisión `0003`. |
-| Compilación web | TypeScript y Vite completaron el build. |
-| pytest contra Compose | Cuatro pruebas aprobadas. Cubren plazos, autorización, ambos importadores y el flujo documental, incluido OCR e indexación. |
-| Chromium con Playwright | Login, búsqueda, descarga, creación de auditoría, oficio, numeral, cargo, respuesta, archivo, revisión de evidencia, exportación y navegación móvil. |
-| Controles PostgreSQL | RLS ocultó documentos ajenos. Una clave compuesta rechazó una ocurrencia con documento de otra auditoría. |
-| Persistencia | Un oficio creado y los bytes de un original local coincidieron después del reinicio de los servicios. |
-| Recuperación | Se verificó el SHA-256 del respaldo PostgreSQL y se restauró en una base separada. La base restaurada informó la revisión 0003 y pgvector 0.8.7. |
+| Migraciones | Se actualizó de `0003` a `0004` una base existente, sin errores (`python -m sigeda.bootstrap`). |
+| Pruebas unitarias (`tests/test_units.py`) | 7 aprobadas: fechas reales, texto libre, plazos y ampliaciones, vista previa de ambos importadores, política de contraseñas y hash heredado. |
+| Suite completa contra la API (`SIGEDA_TEST_URL`, `SIGEDA_SKIP_OCR=1`) | **12 aprobadas**: las unitarias más cuentas (alta, cambio obligatorio, revocación, bloqueo 423, permisos de administración), autorización entre auditorías, ambos importadores con promoción y reimportación, y el flujo documental vertical. |
+| RLS (`tests/rls.sql`) | Aprobada. |
+| Bitácora de solo inserción (`tests/audit_log_append_only.sql`) | `sigeda_app` recibe `insufficient_privilege` al intentar UPDATE o DELETE en `audit_logs`. |
+| Modo comisión | Con `DEMO_MODE=false`, `AUTH_MODE` vacío resuelve a `local`. `AUTH_MODE=demo` sin demo se rechaza. `create-admin` crea la cuenta con contraseña temporal. |
+| Frontend | `npm ci` y `npm run build` sin errores de TypeScript (bundle de 275 kB, 82 kB gzip). |
 
-Se corrigieron la lectura de celdas combinadas en el importador y el healthcheck de Nginx bajo el proxy administrado. Para compilar en Cloud se montó el almacén de confianza del entorno mediante el secreto BuildKit `registry_ca`. En el host de pruebas, PyMuPDF emitió avisos de depreciación de tipos SWIG.
+Se corrigieron dos defectos durante la verificación: el nombre de un parámetro en la conciliación de correspondencia (HTTP 500 al confirmar) y la persistencia de los intentos fallidos, que antes se revertían junto con la respuesta de error, por lo que el bloqueo nunca se activaba.
 
-La evaluación automática, Drive institucional, RAR, pruebas de carga de 5 GB y una restauración conjunta de originales y base de datos quedan pendientes. El funcionamiento de Tesseract se validó con un PDF sintético escaneado en español. La imagen incluye los paquetes de idioma español e inglés.
+### Ensayo con los Excel institucionales (solo local)
 
-## Repetición de las comprobaciones
+Se cargaron en una auditoría de ensayo de la base local. Los archivos no se copiaron al repositorio, a fixtures ni a servicios externos. Se registran solo conteos.
+
+| Libro | Vista previa / confirmación | Resultado |
+| --- | --- | --- |
+| Matriz de correspondencia (EP-MC) | 0,4 s / 0,3 s | 35 filas, 0 bloqueantes, 14 con advertencias. 52 comunicaciones, 30 recepciones, 29 vínculos respuesta → oficio, 17 requerimientos con plazo. |
+| Índice documental | 1,2 s / 1,8 s | 2042 filas, 0 bloqueantes, 340 advertencias. 24 procesamientos, 176 paquetes, 745 documentos (857 ocurrencias; 112 registros comparten bytes), 145 numerales, 7 oficios conciliados con la correspondencia y 1 creado, 840 relaciones (537 por numeral y 303 a nivel de oficio). |
+
+Advertencias del EP-MC: 9 fechas incompatibles (por ejemplo, años de emisión mal digitados), 8 respuestas con fecha anterior al oficio vinculado, 2 recepciones sin oficio identificable en la fila y 2 comentarios sin documento recibido. Advertencias del índice: 338 documentos sin SHA-256 (no se afirma duplicidad exacta), 1 documento con paquete inexistente y 1 tipo `NO-DETERMINADA` normalizado.
+
+Reimportar cualquiera de los dos libros reutilizó el lote sin duplicar registros. Con los datos cargados, el dashboard respondió en 32 ms y la matriz de 145 numerales en 33 ms. La exportación `indice` generó un XLSX de 5 hojas. Estado histórico de los numerales: 136 con respuesta identificada, 8 sin respuesta y 1 con respuesta parcial. Hay 8 requerimientos vencidos según la fecha del sistema.
+
+### Pendiente de ejecutar en el servidor
 
 ```sh
-docker compose up -d --build --wait
-SIGEDA_TEST_URL=http://127.0.0.1:3000 backend/.venv/bin/python -m pytest -q
+docker compose up -d --build --wait && docker compose ps -a
+SIGEDA_TEST_URL=http://127.0.0.1:3000 backend/.venv/bin/python -m pytest -q      # incluye OCR con Tesseract
 docker compose exec -T db psql -X -U sigeda_admin -d sigeda < tests/rls.sql
+docker compose exec -T db psql -X -U sigeda_admin -d sigeda < tests/audit_log_append_only.sql
 node frontend/tests/smoke.mjs
 backend/.venv/bin/python tests/restart_check.py
+bash scripts/backup.sh && bash scripts/restore-db.sh backups/<dump> sigeda_restore_prueba
+docker compose -f compose.yaml -f compose.lan.yaml up -d --wait   # y acceso https desde otro equipo
 ```
+
+## Versión 0.1.0 — 3 de diciembre de 2026
+
+Se validó en Codex Cloud con Compose: cinco servicios saludables, pytest con 4 pruebas (incluido OCR), Playwright, RLS, persistencia tras reinicio y restauración del respaldo de PostgreSQL en una base separada.

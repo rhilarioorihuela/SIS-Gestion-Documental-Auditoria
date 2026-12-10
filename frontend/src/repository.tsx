@@ -52,15 +52,21 @@ export function RepositoryPage(props: PageContext) {
     <a className="back-link" href="#/repositorio"><ArrowLeft size={15} />Repositorio documental</a>
     <Heading title={document.name} subtitle={document.group}
       actions={<DownloadButton download={download} path={`${base}/documents/${document.id}/source`} filename={document.name} label="Descargar original" />} />
+    {document.origin === 'historico' && document.status === 'historico' && <Message kind="info"
+      value="Registro importado del índice histórico. El original no se ha cargado: al cargar un archivo con el mismo SHA-256 se concilia automáticamente." />}
     <section className="card detail-card document-meta"><h2>Identidad y procedencia</h2><dl>
       <div><dt>Estado de procesamiento</dt><dd><Badge value={document.status} /></dd></div>
       <div><dt>Código documental</dt><dd>{document.code || '—'}</dd></div>
+      {document.kind && <div><dt>Tipo documental</dt><dd>{document.kind}</dd></div>}
+      {document.doc_number && <div><dt>Número</dt><dd>{document.doc_number}</dd></div>}
+      {document.issuer && <div><dt>Emisor</dt><dd>{document.issuer}</dd></div>}
+      {document.description && <div><dt>Descripción</dt><dd>{document.description}</dd></div>}
       <div><dt>Tamaño</dt><dd>{new Intl.NumberFormat('es-PE').format(document.size)} bytes</dd></div>
-      <div><dt>SHA-256</dt><dd className="mono">{document.sha256}</dd></div>
+      <div><dt>SHA-256</dt><dd className="mono">{document.sha256 || 'No disponible: no se puede afirmar duplicidad exacta'}</dd></div>
     </dl><button className="button secondary compact" onClick={refresh}><RefreshCw size={15} />Actualizar</button></section>
     <section className="card detail-card"><h2>Ocurrencias registradas</h2>
       {document.occurrences?.length ? <ul className="detail-list">{document.occurrences.map((entry) => <li key={entry.id}>
-        {entry.path} {entry.receipt_id && <a href="#/recibida">· Recepción vinculada</a>}
+        {entry.legacy_code && <strong>{entry.legacy_code} · </strong>}{entry.path} {entry.receipt_id && <a href="#/recibida">· Recepción vinculada</a>}
       </li>)}</ul> : <p className="muted">Sin ocurrencias registradas.</p>}
     </section>
     <section className="card"><header className="card-header"><div><h2>Fragmentos indexados</h2><p>Anclas y texto de la fuente</p></div></header>
@@ -72,6 +78,7 @@ export function RepositoryPage(props: PageContext) {
   </>}</Remote>;
   return <><Heading title="Repositorio documental" subtitle="Inventario, originales preservados y ocurrencias de recepción."
     actions={<><DownloadButton download={download} path={`${base}/exports/inventario`} filename="inventario.xlsx" label="Exportar XLSX" />
+      <DownloadButton download={download} path={`${base}/exports/indice`} filename="indice_documental.xlsx" label="Índice (5 hojas)" />
       <button className="button primary" onClick={() => setUpload(true)}><FileUp size={17} />Cargar documentos</button></>} />
     <Remote<DocumentRecord[]> api={api} path={`${base}/documents`}>{(items, refresh) => <>
       <section className="card"><div className="toolbar"><label className="search-input"><Search size={17} />
@@ -81,9 +88,9 @@ export function RepositoryPage(props: PageContext) {
         <button className="icon-button" title="Actualizar inventario" aria-label="Actualizar inventario" onClick={refresh}><RefreshCw size={17} /></button>
       </div>
       <Table headings={['Documento', 'Grupo', 'Registro', 'Ocurrencias', 'Procesamiento']} rows={items.filter((entry) =>
-        (!group || group === entry.group) && `${entry.name} ${entry.code || ''} ${entry.sha256}`.toLowerCase().includes(filter.toLowerCase()),
+        (!group || group === entry.group) && `${entry.name} ${entry.code || ''} ${entry.sha256 || ''} ${entry.description || ''}`.toLowerCase().includes(filter.toLowerCase()),
       ).map((document) => [
-        <a className="table-title file-title" href={`#/repositorio/${document.id}`}><FileText size={17} />{document.name}</a>, document.group,
+        <a className="table-title file-title" href={`#/repositorio/${document.id}`}><FileText size={17} />{document.code ? `${document.code} · ` : ''}{document.name}</a>, document.group,
         displayDate(document.created), document.occurrences?.length || 0, <Badge value={document.status} />,
       ])} /></section>
       {upload && <UploadDialog {...props} close={close} onUploaded={refresh} />}
