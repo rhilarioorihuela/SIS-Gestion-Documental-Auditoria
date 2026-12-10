@@ -43,16 +43,16 @@ def bootstrap():
 
 
 DEMO_PEOPLE = {
-    "jefe@sigeda.demo": ("CGR-DEMO-01", "Economía"),
-    "integrante@sigeda.demo": ("CGR-DEMO-02", "Contabilidad"),
-    "supervisor@sigeda.demo": ("CGR-DEMO-03", "Derecho"),
+    "jefe@sigeda.demo": ("CGR-DEMO-01", "ECONOMÍA"),
+    "integrante@sigeda.demo": ("CGR-DEMO-02", "CONTABILIDAD"),
+    "supervisor@sigeda.demo": ("CGR-DEMO-03", "DERECHO"),
 }
 
 
 def demo_lifecycle(db):
     """Datos sintéticos del ciclo de auditoría (idempotente): personas, supervisión y entregables."""
     if db.scalar(select(m.User.id).where(m.User.email == "supervisor@sigeda.demo")) is None:
-        db.add(m.User(name="Rosa Paredes", email="supervisor@sigeda.demo", password_hash=password_hash("SigedaDemo2026!")))
+        db.add(m.User(name="ROSA PAREDES", email="supervisor@sigeda.demo", password_hash=password_hash("SigedaDemo2026!")))
         db.flush()
     for email, (code, career) in DEMO_PEOPLE.items():
         db.execute(update(m.User).where(m.User.email == email, m.User.cgr_code.is_(None)).values(cgr_code=code, career=career))
@@ -77,9 +77,9 @@ def demo_lifecycle(db):
 
 
 def seed(db):
-    chief = m.User(name="María Torres", email="jefe@sigeda.demo", password_hash=password_hash("SigedaDemo2026!"),
+    chief = m.User(name="MARÍA TORRES", email="jefe@sigeda.demo", password_hash=password_hash("SigedaDemo2026!"),
                    is_admin=True)
-    examiner = m.User(name="Diego Salazar", email="integrante@sigeda.demo", password_hash=password_hash("SigedaDemo2026!"))
+    examiner = m.User(name="DIEGO SALAZAR", email="integrante@sigeda.demo", password_hash=password_hash("SigedaDemo2026!"))
     pilot = m.Audit(code="AUD-001", name="Auditoría de desempeño", entity="Gobierno Regional de Demostración", period="2025–2026")
     secondary = m.Audit(code="AUD-002", name="Auditoría de gestión administrativa", entity="Municipalidad de Demostración", period="2026")
     db.add_all([chief, examiner, pilot, secondary])

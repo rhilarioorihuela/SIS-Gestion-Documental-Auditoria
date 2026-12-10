@@ -33,3 +33,4 @@
 
 - `exports/indice`: las cinco hojas y cabeceras del INDICE_DOCUMENTAL histórico más `CORRESPONDENCIA` (códigos C, qué responde a qué, archivos, carpeta) y `LEEME` (cómo navegarlo). `ID_DOCUMENTO` usa el código C del archivo; `RUTA_ORGANIZADA` es la ruta dentro del expediente.
 - `exports/expediente`: ZIP con `INDICE_DOCUMENTAL.xlsx`, `LEEME.txt` y los originales en `C1_EMITIDOS|C2_RECIBIDOS/PARTE_n/<código> - <documento>/<código.m> - <archivo>` y `ENTREGABLES/`. La IA ubica el requerimiento, filtra RELACIONES y lee solo los archivos indicados. Los registros anulados no se incluyen. Contiene información reservada: no se comparte fuera de la comisión.
+- Los nombres y apellidos, el código CGR y la carrera se guardan en mayúsculas y con un solo espacio entre palabras, sin importar cómo se escriban (migración `0007` para los ya registrados). El correo no se modifica.

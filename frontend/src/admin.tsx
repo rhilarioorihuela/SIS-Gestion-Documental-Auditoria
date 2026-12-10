@@ -117,10 +117,10 @@ export function UsersPage({ api, currentUser }: { api: Client; currentUser?: Use
           close(); refresh();
         }}>
           {editing === 'new' && <Field label="Correo institucional (usuario de ingreso)"><input name="email" type="email" required maxLength={250} /></Field>}
-          <Field label="Nombres y apellidos completos"><input name="name" required minLength={3} maxLength={150} defaultValue={editing === 'new' ? '' : editing.name} /></Field>
+          <Field label="Nombres y apellidos completos"><input className="uppercase" name="name" required minLength={3} maxLength={150} defaultValue={editing === 'new' ? '' : editing.name} /></Field>
           <div className="form-grid">
-            <Field label="Código CGR"><input name="cgr_code" maxLength={30} defaultValue={editing === 'new' ? '' : editing.cgr_code || ''} /></Field>
-            <Field label="Carrera profesional"><input name="career" maxLength={150} defaultValue={editing === 'new' ? '' : editing.career || ''} /></Field>
+            <Field label="Código CGR"><input className="uppercase" name="cgr_code" maxLength={30} defaultValue={editing === 'new' ? '' : editing.cgr_code || ''} /></Field>
+            <Field label="Carrera profesional"><input className="uppercase" name="career" maxLength={150} defaultValue={editing === 'new' ? '' : editing.career || ''} /></Field>
             <Field label="Fecha de nacimiento (opcional)"><input name="birth_date" type="date" defaultValue={editing === 'new' ? '' : editing.birth_date || ''} /></Field>
             <Field label="Celular (opcional)"><input name="phone" maxLength={30} defaultValue={editing === 'new' ? '' : editing.phone || ''} /></Field>
           </div>

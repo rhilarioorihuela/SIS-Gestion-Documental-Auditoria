@@ -2,7 +2,7 @@ from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)]
 Long = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
@@ -28,10 +28,15 @@ class PasswordChange(Input):
     new: Secret
 
 
-FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
+def upper_text(text: str) -> str:
+    """Nombres y carreras en mayúsculas y con un solo espacio, para un registro uniforme."""
+    return " ".join(text.split()).upper()
+
+
+FullName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150), AfterValidator(upper_text)]
 CgrCode = Annotated[str, StringConstraints(strip_whitespace=True, to_upper=True, min_length=2, max_length=30,
                                            pattern=r"^[A-Za-z0-9.\-/]+$")]
-Career = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=150)]
+Career = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=150), AfterValidator(upper_text)]
 Phone = Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=30, pattern=r"^[0-9+()\s-]+$")]
 
 

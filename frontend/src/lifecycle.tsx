@@ -222,22 +222,35 @@ export function AuditSheetPage({ api, auditId, user, onChanged }: {
   }}</Remote>;
 }
 
+const PART_TITLES: Record<number, string> = {
+  1: 'Parte 1 - Planeamiento - Estudio Previo',
+  2: 'Parte 2 - Planificación, Ejecución y Elaboración de Informe',
+};
+
 function CommissionSection({ api, base, overview, manager, edit }: {
   api: Client; base: string; overview: Overview; manager: boolean; edit: () => void;
 }) {
   const parts = [...new Set(overview.commission.map((entry) => entry.part))].sort();
   const member = overview.audit.role && overview.audit.role !== 'admin';
   return <section className="card"><header className="card-header"><div><h2>Comisión de auditoría</h2>
-    <p>Composición vigente y registro por parte.</p></div>
+    <p>Integrantes designados en cada parte de la auditoría.</p></div>
     {manager && overview.audit.stage !== 'concluida' && <button className="button secondary compact" onClick={edit}><Users size={16} />Modificar comisión</button>}</header>
-    {member && <Remote<Member[]> api={api} path={`${base}/members`}>{(members) => {
-      const personal = members.some((entry) => 'phone' in entry);
-      return <Table headings={['Rol', 'Nombres y apellidos', 'Código CGR', 'Carrera', ...(personal ? ['Celular', 'Nacimiento'] : [])]}
-        rows={members.map((entry) => [ROLE_LABELS[entry.role], entry.name, entry.cgr_code || '—', entry.career || '—',
-          ...(personal ? [entry.phone || '—', displayDate(entry.birth_date)] : [])])} />;
-    }}</Remote>}
-    {parts.map((part) => <div className="modal-section" key={part}><h3>Parte {part}{part === 1 ? ' · Estudio Previo' : ' · Planificación, Ejecución e Informe'}</h3>
-      <p>{overview.commission.filter((entry) => entry.part === part).map((entry) => `${ROLE_LABELS[entry.role]}: ${entry.name}`).join(' · ')}</p></div>)}
+    <div className="commission-parts">
+      {parts.map((part) => <div className="commission-part" key={part}>
+        <h3>{PART_TITLES[part]}{part === overview.audit.part && overview.audit.stage !== 'por_iniciar' && <span className="current-tag">Vigente</span>}</h3>
+        <ul className="commission-list">{overview.commission.filter((entry) => entry.part === part).map((entry) => <li key={entry.user_id}>
+          <span className="commission-role">{ROLE_LABELS[entry.role]}</span><span className="commission-name">{entry.name}</span>
+        </li>)}</ul>
+      </div>)}
+      {!parts.length && <p className="muted">Aún no se ha registrado la comisión.</p>}
+    </div>
+    {member && <details className="commission-details"><summary>Ver datos de los integrantes (código CGR, carrera y contacto)</summary>
+      <Remote<Member[]> api={api} path={`${base}/members`}>{(members) => {
+        const personal = members.some((entry) => 'phone' in entry);
+        return <Table headings={['Cargo', 'Nombres y apellidos', 'Código CGR', 'Carrera', ...(personal ? ['Celular', 'Nacimiento'] : [])]}
+          rows={members.map((entry) => [ROLE_LABELS[entry.role], entry.name, entry.cgr_code || '—', entry.career || '—',
+            ...(personal ? [entry.phone || '—', displayDate(entry.birth_date)] : [])])} />;
+      }}</Remote></details>}
   </section>;
 }
 

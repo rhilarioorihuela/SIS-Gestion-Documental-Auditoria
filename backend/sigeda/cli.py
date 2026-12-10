@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from . import models as m
 from .config import ADMIN_DATABASE_URL
+from .schemas import upper_text
 from .security import password_hash, password_problems, temporary_password
 
 
@@ -28,7 +29,7 @@ def create_admin(db, email, name):
     password = supplied or temporary_password()
     user = db.scalar(select(m.User).where(m.User.email == email))
     if user is None:
-        user = m.User(email=email, name=name)
+        user = m.User(email=email, name=upper_text(name))
         db.add(user)
     user.is_admin, user.active, user.must_change_password = True, True, True
     user.password_hash = password_hash(password)
