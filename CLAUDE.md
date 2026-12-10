@@ -1,0 +1,75 @@
+# SADE · Sistema de Auditoría de Desempeño (antes SIGEDA)
+
+Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cualquier equipo.
+
+@AGENTS.md
+
+## Qué es y para quién
+
+- Sistema para la comisión de control de la Contraloría General de la República (Perú) que ordena la correspondencia y la
+  evidencia de las **auditorías de desempeño**. El usuario es auditor de la CGR y lo presentará como buena práctica.
+- Objetivo final: que una IA revise **solo** la información necesaria para responder preguntas de auditoría, mediante un
+  índice con el formato de `INDICE_DOCUMENTAL_ADES_SCI.xlsx` (5 hojas) y un expediente ZIP organizado por código C.
+- Stack: FastAPI + SQLAlchemy 2 + Alembic + PostgreSQL (pgvector, RLS) · React 19 + TypeScript + Vite.
+- El nombre visible es **SADE**; el nombre técnico interno sigue siendo `sigeda` (paquete, variables `SIGEDA_*`, base, correos
+  demo `@sigeda.demo`). No lo renombres: rompería instalaciones y respaldos.
+
+## Forma de trabajo acordada con el usuario
+
+- Todo en **español** (respuestas, interfaz, errores, documentación). El usuario no es programador: explica en lenguaje claro.
+- El usuario revisa pantalla por pantalla y comenta; se explica cómo funciona y **se cambia solo lo que aprueba**.
+- Ramas: el trabajo va en `mejoras-v0.2` (no en `main`). Commits descriptivos en español. Subir a GitHub solo cuando lo pida.
+- Antes de cerrar un cambio: pruebas (`pytest`), `npm run build` y, si es visual, captura con Playwright (Edge) para revisarlo.
+- Las pruebas automáticas **nunca** contra la base de trabajo: usan la base `sigeda_test`, API en el puerto 8001 y carpeta de
+  archivos aparte (ver `docs/OPERACION_LOCAL.md`). La base de trabajo debe tener solo la auditoría de demostración.
+- Antes de borrar o reemplazar datos: respaldo (`pg_dump -Fc` + copia de la carpeta de archivos).
+
+## Seguridad y datos (obligatorio)
+
+- Los Excel reales (`insumos/`: INDICE_DOCUMENTAL_ADES_SCI, Seguimiento_Correspondencia_GORE_LIMA, AGENTS_DOCUMENTAL, ficha)
+  **no** van a Git, imágenes Docker, fixtures, registros ni servicios externos. Solo inspección local mostrando conteos o patrones.
+- Fuera de Git: `insumos/`, `.env`, credenciales, originales, respaldos, `diseno-auditoria.zip`.
+- Drive, OpenAI o cualquier servicio externo: solo con autorización explícita y alcance acordado.
+- No crear recursos facturables (GCP) sin confirmación. Nunca `docker compose down -v`.
+- El logo de la CGR está autorizado por el usuario (`frontend/public/img/logo-institucional*.png`). No usar el logo de Acceso360.
+
+## Reglas de negocio acordadas (resumen; detalle en docs/BUSINESS_RULES.md)
+
+- Solo auditorías de desempeño. Código automático `ADE-<año>-<n>`, correlativo global por año.
+- Etapas sin retroceso: Por iniciar → **Parte 1** Planeamiento (OS parte 1; cierra con Estudio Previo N.°) → **Parte 2**
+  Planificación (OS parte 2; Plan N.°) → Ejecución (Informe Preliminar) → Elaboración de Informe (Informe N.° de SAGU) →
+  Concluida (sigue aceptando correspondencia). Al cerrar: número, fecha y documento; la notificación es opcional y posterior.
+- La crean el administrador o el jefe; ambos editan la materia. **Solo el jefe avanza etapas.** El supervisor solo consulta
+  (la API le devuelve 403 en escrituras). Comisión: 1 supervisor, 1 jefe, 1–4 integrantes; puede cambiar al pasar a la Parte 2.
+- Personas: nombres, código CGR y carrera obligatorios y **en mayúsculas**; nacimiento y celular opcionales, visibles solo
+  para jefe, supervisor y administración.
+- Códigos C (automáticos, inmodificables, máx. 4 niveles): emitidos `C1.<parte>.<n>`, recibidos `C2.<parte>.<n>`, sus archivos
+  `<código>.<m>`. La parte la da la etapa; una respuesta toma la parte del oficio que responde. Al anular, el código queda
+  libre y lo ocupa el siguiente documento. Importación histórica: `C1.n` → `C1.1.n` conservando el original.
+- Ficha: la comisión se muestra por parte ("Parte 1 - Planeamiento - Estudio Previo") en viñetas: cargo y nombre completo.
+
+## Diseño
+
+- Tema institucional en `frontend/src/theme-cgr.css` (rojo #e01c19, azul #0047b3, verde #8cb312, gris #8f8f8f; Helvetica
+  Neue/Arial; cabecera blanca fija, franja roja de título, tarjetas con borde superior de color, login de dos columnas).
+
+## Estado y pendientes
+
+- Hecho (rama `mejoras-v0.2`): ciclo de auditoría y comisión, códigos C1/C2 con anulación, vista de supervisión, página
+  "Papeles de trabajo", índice documental (5 hojas + CORRESPONDENCIA + LEEME) y expediente ZIP para IA, tema CGR, nombre SADE,
+  datos demo con una sola auditoría (ADE-<año>-1). Migraciones hasta `0007`.
+- Pendiente / próximos pasos:
+  - Que el usuario siga revisando cada pantalla y pida ajustes.
+  - Decidir si se desactiva el modo demostración para la presentación (oculta "Cuentas de prueba").
+  - Pull request de `mejoras-v0.2` a `main` cuando el usuario lo pida.
+  - **Después** de terminar la funcionalidad: despliegue en GCP (Cloud Storage para originales, Drive solo lectura, OIDC).
+    El usuario no conoce GCP y quiere aprender: ejecutar `gcloud` paso a paso explicando cada comando, con facturación y
+    autorizaciones aprobadas antes.
+
+## Entorno local sin Docker (Windows)
+
+El equipo original usaba PostgreSQL 16 portable con pgvector y Node 22 portable fuera del repositorio, con un script que
+define `ADMIN_DATABASE_URL`, `DATABASE_URL`, `APP_DB_PASSWORD`, `JWT_SECRET`, `STORAGE_DIR`, `DEMO_MODE=true`,
+`CELERY_ALWAYS_EAGER=true`, `REDIS_URL=memory://` y `NODE_OPTIONS=--use-system-ca` (red con inspección TLS). En un equipo nuevo:
+usar Docker (`README.md`) o pedir a Claude que arme de nuevo el entorno portable; luego `python -m sigeda.bootstrap` (migra y
+siembra la demo), `uvicorn sigeda.main:app --port 8000` y `npx vite preview --port 3000` en `frontend/` (proxy a la API).
