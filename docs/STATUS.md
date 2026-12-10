@@ -1,4 +1,6 @@
-# Estado de SIGEDA
+# Estado de SADE (Sistema de Auditoría de Desempeño)
+
+> El sistema se denominaba SIGEDA. El nombre interno del código (paquete `sigeda`, variables `SIGEDA_*`, base de datos) se mantiene para no afectar instalaciones ni respaldos.
 
 Versión **0.2.0** (10 de diciembre de 2026). Preparada para el piloto en la red local de la comisión de control.
 

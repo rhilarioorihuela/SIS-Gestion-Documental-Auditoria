@@ -27,7 +27,7 @@ PART_FOLDERS = {1: "PARTE_1_ESTUDIO_PREVIO", 2: "PARTE_2_AUDITORIA"}
 DIRECTION_FOLDERS = {"emitida": "C1_EMITIDOS", "recibida": "C2_RECIBIDOS"}
 UNSAFE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
 INDEX_NAME = "INDICE_DOCUMENTAL.xlsx"
-README = """EXPEDIENTE DOCUMENTAL ORGANIZADO · SIGEDA
+README = """EXPEDIENTE DOCUMENTAL ORGANIZADO · SADE (Sistema de Auditoría de Desempeño)
 
 Cómo localizar la información necesaria para responder una pregunta de auditoría:
 1. REQUERIMIENTOS: ubique el oficio (ID_DOCUMENTO_REQUERIMIENTO = código C1) y el numeral (PUNTO).
@@ -126,7 +126,7 @@ class Layout:
                 self.paths[occurrence.id] = path
                 if not occurrence.package_id:
                     tops.setdefault(occurrence.document_id, path)
-            self.ids[occurrence.id] = occurrence.paper_code or occurrence.legacy_code or document.code or f"SIGEDA-{document.id[:8]}"
+            self.ids[occurrence.id] = occurrence.paper_code or occurrence.legacy_code or document.code or f"SADE-{document.id[:8]}"
         self.document_ids = {}
         for occurrence in ordered:
             self.document_ids.setdefault(occurrence.document_id, self.ids.get(occurrence.id))
@@ -154,7 +154,7 @@ def index_sheets(ctx, layout=None):
                 if package.document_id == occurrence.document_id:
                     package_codes.setdefault(package.id, layout.ids[occurrence.id])
     sheets["PAQUETES"] = [
-        [package.code or package_codes.get(package.id) or f"SIGEDA-{package.id[:8]}",
+        [package.code or package_codes.get(package.id) or f"SADE-{package.id[:8]}",
          runs[package.run_id].code if package.run_id in runs else None, iso(package.created),
          package.kind or ("ARCHIVO_COMPRIMIDO" if package.document_id else None),
          package.name or (documents[package.document_id].name if package.document_id in documents else None),
@@ -198,7 +198,7 @@ def index_sheets(ctx, layout=None):
                          letter.subject, None, None, "Oficio sin numerales registrados."])
     sheets["REQUERIMIENTOS"] = rows
     sheets["RELACIONES"] = [
-        [relation.legacy_code or f"SIGEDA-{relation.id[:8]}", layout.document_ids.get(relation.document_id) or documents[relation.document_id].code,
+        [relation.legacy_code or f"SADE-{relation.id[:8]}", layout.document_ids.get(relation.document_id) or documents[relation.document_id].code,
          layout.request_code(layout.requests[relation.request_id]), layout.items[relation.item_id].numeral if relation.item_id in layout.items else None,
          relation.legacy_type or relation.relation_type, relation.justification, relation.confidence,
          relation.legacy_state if relation.state == "importada" else relation.state.upper()]

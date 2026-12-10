@@ -41,7 +41,7 @@ function route() {
 
 function Brand() {
   return <div className="brand"><div className="brand-icon"><ShieldCheck size={26} strokeWidth={1.8} /></div>
-    <div><strong>SIGEDA</strong><span>Gestión documental de auditoría</span></div></div>;
+    <div><strong>SADE</strong><span>Sistema de Auditoría de Desempeño</span></div></div>;
 }
 
 /** Espacio reservado para el logo institucional: muestra /img/logo-institucional.png solo si se colocó el archivo autorizado. */
@@ -68,7 +68,7 @@ function Login({ onLogin, health }: { onLogin: (token: string, user: User) => vo
   return <main className="login-shell">
     <section className="login-side"><LogoSlot variant="-blanco" />
       <div className="login-mark"><div className="brand-icon"><ShieldCheck size={32} strokeWidth={1.7} /></div>
-        <div><strong>SIGEDA</strong><span>Sistema de Gestión Documental de Auditoría de Desempeño</span></div></div>
+        <div><strong>SADE</strong><span>Sistema de Auditoría de Desempeño</span></div></div>
       <div className="login-bottom">{demo ? 'Entorno de demostración · datos sintéticos' : `Versión ${health?.version || ''} · Uso exclusivo de la comisión`}</div></section>
     <section className="login-content"><div className="login-panel">
       <h2>Iniciar sesión</h2>
@@ -143,7 +143,7 @@ function App() {
   }} />;
   if (user?.must_change_password) return <main className="login-shell">
     <section className="login-brand"><Brand /><div className="login-intro"><h1>Cambio de contraseña obligatorio</h1>
-      <p>La contraseña asignada es temporal. Defina una contraseña personal para acceder a SIGEDA.</p></div></section>
+      <p>La contraseña asignada es temporal. Defina una contraseña personal para acceder a SADE.</p></div></section>
     <section className="login-content"><div className="login-panel">
       <div className="login-icon"><KeyRound size={27} /></div><h2>{user.name}</h2><p>{user.email}</p>
       <ChangePassword api={api} forced onChanged={replaceSession} />
@@ -186,8 +186,8 @@ function App() {
   return <div className="shell"><a className="skip-link" href="#contenido" onClick={(event) => { event.preventDefault(); document.getElementById('contenido')?.focus(); }}>Saltar al contenido</a>
     {menu && <button className="mobile-scrim" aria-label="Cerrar el menú" onClick={() => setMenu(false)} />}
     <aside className={`sidebar ${menu ? 'is-open' : ''}`}>
-      <a href="#/dashboard" className="brand-link" aria-label="Inicio de SIGEDA"><Brand /></a>
-      <nav aria-label="Módulos de SIGEDA">{navigation.map(({ group, items }) => <div className="nav-group" key={group}>
+      <a href="#/dashboard" className="brand-link" aria-label="Inicio de SADE"><Brand /></a>
+      <nav aria-label="Módulos de SADE">{navigation.map(({ group, items }) => <div className="nav-group" key={group}>
         <h2>{group}</h2>{items.map(({ key, icon: Icon, label }) => <a className={current.page === key ? 'nav-active' : ''}
           aria-current={current.page === key ? 'page' : undefined} key={key} href={`#/${key}`}><Icon size={18} strokeWidth={1.75} /><span>{label}</span></a>)}
       </div>)}</nav>
@@ -210,7 +210,7 @@ function App() {
           {workable.map((entry) => <option value={entry.id} key={entry.id}>{entry.code} · {entry.name}</option>)}</select><ChevronDown size={16} /></label>
       </div>}
       <main className="main-content" id="contenido" tabIndex={-1}>{content}</main>
-      <footer className="app-footer">SIGEDA · Sistema de Gestión Documental de Auditoría de Desempeño</footer>
+      <footer className="app-footer">SADE · Sistema de Auditoría de Desempeño · Contraloría General de la República</footer>
       {passwordDialog && <Modal title="Cambiar contraseña" close={() => setPasswordDialog(false)}>
         <ChangePassword api={api} onChanged={replaceSession} close={() => setPasswordDialog(false)} /></Modal>}
     </div>

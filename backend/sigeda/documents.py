@@ -255,7 +255,7 @@ def export(kind: str, ctx: Access):
             references[(evidence.item_id, evidence.state)].append(
                 f"{document.code or document.id} · {document.name}" + (f" · {chunk.anchor} · fragmento {chunk.id}" if chunk else ""))
         return spreadsheet(kind, ["Requerimiento", "Oficio", "Numeral", "Texto solicitado", "Vencimiento", "Estado histórico",
-                                  "Cobertura SIGEDA", "Documentos confirmados", "Relaciones importadas", "Faltantes",
+                                  "Cobertura SADE", "Documentos confirmados", "Relaciones importadas", "Faltantes",
                                   "Vigencia de evaluación", "Referencias confirmadas", "Referencias importadas (sin verificar)"],
                            [[item["request_code"], item["letter_number"], item["numeral"], item["text"], item["due"],
                              item["legacy_status"], (item["assessment"] or {}).get("coverage", "pendiente"), item["evidence_count"],

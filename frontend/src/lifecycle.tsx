@@ -172,7 +172,7 @@ export function AuditSheetPage({ api, auditId, user, onChanged }: {
         actions={manager && <button className="button secondary" onClick={() => setDialog({ kind: 'edit' })}><Pencil size={16} />Editar datos</button>} />
       {error && <Message value={error} />}
       <section className="card detail-card document-meta"><h2>Identificación</h2><dl>
-        <div><dt>Código SIGEDA</dt><dd>{audit.code}</dd></div>
+        <div><dt>Código de auditoría</dt><dd>{audit.code}</dd></div>
         <div><dt>Periodo auditado</dt><dd>{audit.period}</dd></div>
         <div><dt>Etapa actual</dt><dd><Badge value={audit.stage} /> Parte {audit.part}</dd></div>
         <div><dt>OS Parte 1 (Estudio Previo)</dt><dd>{audit.os_part1 || <span className="muted">Pendiente</span>}</dd></div>

@@ -28,7 +28,7 @@ async def lifespan(app):
 
 
 docs = flag("API_DOCS", "true" if DEMO_MODE else "false")
-app = FastAPI(title="SIGEDA", version="0.2.0", lifespan=lifespan,
+app = FastAPI(title="SADE · Sistema de Auditoría de Desempeño", version="0.2.0", lifespan=lifespan,
               docs_url="/api/docs" if docs else None, redoc_url=None,
               openapi_url="/api/openapi.json" if docs else None)
 
