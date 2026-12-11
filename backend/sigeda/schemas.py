@@ -2,7 +2,7 @@ from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .feriados import REGIONS
 
@@ -119,6 +119,41 @@ class HolidayInput(Input):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
     kind: Literal["feriado", "no_laborable"] = "feriado"
     region: Region = None
+
+
+class OutgoingPoint(Input):
+    numeral: Annotated[Code, Field(max_length=40)]
+    text: Long
+    summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] = ""
+
+
+class OutgoingAccept(Input):
+    """Oficio emitido revisado por el auditor a partir de la propuesta (IA o manual)."""
+
+    kind: Literal["Oficio", "Correo", "Hoja informativa", "Informe", "Otro"] = "Oficio"
+    number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    issued: date | None = None
+    entity: Short
+    recipient_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
+    recipient_role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
+    comment: str = Field(default="", max_length=12000)
+    letter_type: Literal["requerimiento", "ampliacion", "comunicacion"]
+    reiterates: list[UUID] = Field(default_factory=list, max_length=20)
+    requests_info: bool = False
+    business_days: int = Field(default=5, ge=1, le=260)
+    notified: date | None = None
+    channel: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] = ""
+    points: list[OutgoingPoint] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def check_points(self):
+        if self.requests_info and not self.points:
+            raise ValueError("Registre al menos un punto de información solicitada.")
+        if not self.requests_info:
+            self.points = []
+        self.number = self.number or None
+        return self
 
 
 class HolidayYear(Input):

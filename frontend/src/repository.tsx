@@ -4,7 +4,7 @@ import { useCallback, useState } from 'react';
 import type { DocumentDetail, DocumentRecord, Downloader, Job, SearchResult, Settings } from './api';
 import { json } from './api';
 import type { PageContext } from './pages';
-import { Badge, Empty, Field, Form, Heading, Message, Modal, Remote, Table, displayDate } from './ui';
+import { Badge, Empty, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, canWrite } from './ui';
 
 export function DownloadButton({ download, path, filename, label, icon: Icon = Download }: {
   download: Downloader; path: string; filename: string; label: string; icon?: LucideIcon;
@@ -80,7 +80,7 @@ export function RepositoryPage(props: PageContext) {
     actions={<><DownloadButton download={download} path={`${base}/exports/inventario`} filename="inventario.xlsx" label="Exportar XLSX" />
       <DownloadButton download={download} path={`${base}/exports/indice`} filename="indice_documental.xlsx" label="Índice documental" />
       <DownloadButton download={download} path={`${base}/exports/expediente`} filename="expediente.zip" label="Expediente para IA (ZIP)" />
-      {props.audit?.role !== 'supervisor' && <button className="button primary" onClick={() => setUpload(true)}><FileUp size={17} />Cargar documentos</button>}</>} />
+      {canWrite(props.audit) && <button className="button primary" onClick={() => setUpload(true)}><FileUp size={17} />Cargar documentos</button>}</>} />
     <Remote<DocumentRecord[]> api={api} path={`${base}/documents`}>{(items, refresh) => <>
       <section className="card"><div className="toolbar"><label className="search-input"><Search size={17} />
         <input placeholder="Nombre, código o huella" aria-label="Buscar documentos" value={filter} onChange={(event) => setFilter(event.target.value)} /></label>
@@ -145,7 +145,7 @@ export function JobsPage({ api, base, audit }: PageContext) {
       <Table headings={['Documento', 'Estado', 'Avance', 'Intentos', 'Incidencias', 'Acción']} rows={jobs.map((job) => [
         <strong>{job.document_name}</strong>, <Badge value={job.status} />, `${job.progress}%`, job.attempts,
         job.errors.length ? <details><summary>{job.errors.length} incidencias</summary><ul>{job.errors.map((error, index) => <li key={index}>{error}</li>)}</ul></details> : '—',
-        audit?.role !== 'supervisor' && ['error', 'parcial', 'pendiente'].includes(job.status) ? <button className="link-button" onClick={async () => {
+        canWrite(audit) && ['error', 'parcial', 'pendiente'].includes(job.status) ? <button className="link-button" onClick={async () => {
           setError('');
           try {
             const result = await api<Job>(`${base}/jobs/${job.id}/retry`, { method: 'POST' });

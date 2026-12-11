@@ -283,13 +283,11 @@ def test_lifecycle(context):
     invalid = commission(chief, [member])
     chief.call("PUT", f"{base}/commission", 422, json={**invalid, "member_ids": [invalid["chief_id"]]})
     chief.call("PUT", f"{base}/commission", 422, json={**invalid, "member_ids": []})
-    # Supervisión: solo consulta.
+    # Supervisión: mismas facultades que la jefatura (la reemplaza en vacaciones o licencias).
     supervisor = API(client, "supervisor@sigeda.demo")
     assert supervisor.call("GET", f"{base}/overview")["audit"]["stage"] == "por_iniciar"
-    supervisor.call("POST", f"{base}/correspondence", 403, json={
-        "kind": "Oficio", "entity": "Entidad ficticia", "subject": "No permitido",
-    })
-    supervisor.call("POST", f"{base}/stage/start", 403)
+    assert supervisor.call("PUT", f"{base}/settings/calendar", json={"holidays": [], "region": None})["region"] is None
+    assert supervisor.call("GET", "/holidays")["can_edit"]
     other.call("GET", f"{base}/overview", 404)
     # Etapas en orden y solo hacia adelante.
     chief.call("POST", f"{base}/stage/close", 409, json={"number": "X", "approved_on": "2026-03-01"})
@@ -363,8 +361,6 @@ def test_paper_codes(context):
         "letter": {**letter, "subject": "Información espontánea"}, "receipt": {"channel": "Correo electrónico"},
     })
     assert (late["letter"]["paper_code"], fresh["letter"]["paper_code"]) == ("C2.1.1", "C2.2.1")
-    API(chief.client, "supervisor@sigeda.demo").call("POST", f"{base}/correspondence/{second['id']}/annul", 403,
-                                                     json={"reason": "Prueba de permisos"})
     summary = API(chief.client, "supervisor@sigeda.demo").call("GET", f"{base}/overview")["summary"]
     assert summary["parts"]["1"] == {"emitida": 4, "recibida": 1, "anulada": 1}
     assert summary["parts"]["2"] == {"emitida": 1, "recibida": 1, "anulada": 0}
@@ -430,3 +426,57 @@ def test_holidays(context):
     if loaded["added"]:
         for entry in year_2031:
             user.call("DELETE", f"/holidays/{entry['id']}")
+
+
+def synthetic_pdf(text):
+    import pymupdf
+
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_textbox(pymupdf.Rect(50, 50, 550, 800), text, fontsize=10)
+        return pdf.tobytes()
+
+
+def test_outgoing_letter_manual(context):
+    """Oficio emitido sin IA: subir el PDF, completar a mano, aceptar; reiterativo, puntos y plazo."""
+    user, _, base, _ = context
+    user.call("POST", f"{base}/letter-drafts", 422, files={"file": ("nota.txt", b"texto", "text/plain")})
+    pdf = synthetic_pdf(f"OFICIO N.° 900-2026-QA\nAsunto: Reitera pedido de información {uuid4().hex}\n1. Remitir el POI.\n2. Remitir el PEI.")
+    draft = user.call("POST", f"{base}/letter-drafts", 201, files={"file": ("oficio-qa.pdf", pdf, "application/pdf")})
+    assert draft["status"] == "lista" and draft["source"] == "manual" and draft["proposal"]["entity"]
+    again = user.call("POST", f"{base}/letter-drafts", 201, files={"file": ("oficio-qa.pdf", pdf, "application/pdf")})
+    assert again["id"] == draft["id"]
+    listing_ = user.call("GET", f"{base}/letter-drafts")
+    assert listing_["ai"] is False and any(entry["id"] == draft["id"] for entry in listing_["items"])
+
+    original = user.call("POST", f"{base}/correspondence", 201, json={
+        "number": f"QA-{uuid4().hex[:6]}", "entity": "Entidad ficticia", "subject": "Oficio original"})
+    body = {"kind": "Oficio", "number": f"900-{uuid4().hex[:6]}", "issued": "2026-11-02", "entity": "Entidad ficticia",
+            "recipient_name": "ING. PERSONA FICTICIA", "recipient_role": "Gerente General",
+            "subject": "Reitera pedido de información", "letter_type": "requerimiento", "reiterates": [original["id"]],
+            "requests_info": True, "business_days": 5, "notified": "2026-11-02", "channel": "SGD virtual",
+            "points": [{"numeral": "1", "text": "Remitir el POI.", "summary": ""},
+                       {"numeral": "1", "text": "Remitir el PEI.", "summary": "PEI"}]}
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json=body)
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json={**body, "number": None, "points": body["points"][:1]})
+    body["points"][1]["numeral"] = "2"
+    result = user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json=body)
+    code = result["letter"]["paper_code"]
+    assert code.startswith("C1.") and result["file_code"] == f"{code}.1"
+    assert result["letter"]["letter_type"] == "requerimiento"
+    assert (result["letter"]["recipient_name"], result["letter"]["recipient_role"]) == ("ING. PERSONA FICTICIA", "Gerente General")
+    detail = user.call("GET", f"{base}/requests/{result['request_id']}")
+    assert [item["description"] for item in detail["items"]] == ["Remitir el POI.", "PEI"]
+    assert detail["due"] and detail["due"] >= "2026-11-09"
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 409, json=body)
+    user.call("POST", f"{base}/letter-drafts", 409, files={"file": ("oficio-qa.pdf", pdf, "application/pdf")})
+
+    other = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("comunicacion.pdf", synthetic_pdf(f"Coordinación {uuid4().hex}"), "application/pdf")})
+    plain = user.call("POST", f"{base}/letter-drafts/{other['id']}/accept", 201, json={
+        "kind": "Correo", "entity": "Entidad ficticia", "subject": "Coordinación de reunión", "letter_type": "comunicacion"})
+    assert plain["request_id"] is None
+    third = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("descartar.pdf", synthetic_pdf(f"Descartar {uuid4().hex}"), "application/pdf")})
+    assert user.call("POST", f"{base}/letter-drafts/{third['id']}/discard")["status"] == "descartada"
+    assert all(entry["id"] != third["id"] for entry in user.call("GET", f"{base}/letter-drafts")["items"])

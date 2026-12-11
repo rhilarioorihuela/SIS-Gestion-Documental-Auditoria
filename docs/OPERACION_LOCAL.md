@@ -85,3 +85,13 @@ docker compose -f compose.yaml -f compose.lan.yaml up -d --build --wait
 
 - Con `DEMO_MODE=true`, una base nueva se carga con **una sola auditoría de desempeño** (`ADE-<año>-1`, en Ejecución) y tres personas: `jefe@`, `integrante@` y `supervisor@sigeda.demo` (contraseña `SigedaDemo2026!`). Incluye entregables de Planeamiento y Planificación, 4 oficios C1, 3 respuestas C2 con anexos y la matriz con cobertura.
 - Las pruebas automáticas crean auditorías y personas en cada ejecución. **No las ejecute contra la base de trabajo**: use la base `sigeda_test`, una API aparte en el puerto 8001 y su propia carpeta de archivos (en el entorno de desarrollo, `env-test.ps1` define `ADMIN_DATABASE_URL`, `DATABASE_URL`, `STORAGE_DIR`, `SIGEDA_TEST_URL` y `SIGEDA_SKIP_OCR`).
+
+## OCR con Tesseract (PDF escaneados)
+
+- Instale Tesseract para Windows (instalador de UB Mannheim). Instalación silenciosa sin administrador:
+  `tesseract-ocr-w64-setup-5.4.0.20240606.exe /S` (queda en `%LOCALAPPDATA%\Programs\Tesseract-OCR`). Copie
+  `spa.traineddata` (repositorio `tesseract-ocr/tessdata`) en su carpeta `tessdata`. El sistema lo encuentra ahí o en
+  `C:\Program Files\Tesseract-OCR`; si lo instala en otra, defina
+  `TESSERACT_CMD` con la ruta completa de `tesseract.exe`.
+- Compruebe con `tesseract --list-langs` que aparezca `spa`.
+- El OCR se hace en el propio equipo: el texto no sale a servicios externos y se guarda por página en la base.

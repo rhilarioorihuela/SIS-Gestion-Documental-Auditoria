@@ -1,15 +1,15 @@
 import { ArrowLeft, Ban, CalendarPlus, Download, FileUp, ListPlus, Plus, Search } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import type {
-  Assessment, DocumentDetail, DocumentRecord, Evidence, Item, Letter, MatrixRow, Receipt, RequestRecord,
+  Assessment, DocumentDetail, DocumentRecord, DraftList, Evidence, Item, Letter, LetterDraft, MatrixRow, Receipt, RequestRecord,
 } from './api';
 import { json } from './api';
 import type { PageContext } from './pages';
 import { UploadDialog, DownloadButton } from './repository';
+import { OutgoingDialog, PendingDrafts } from './outgoing';
 import {
   Badge, Channel, Empty, Field, Form, Heading, LetterFields, Message, Modal, Remote, Table,
-  displayDate, letterData, letterTitle, list, nullable, value,
-} from './ui';
+  displayDate, letterData, letterTitle, list, nullable, value, canWrite } from './ui';
 
 function Filter({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
   return <label className="search-input"><Search size={17} /><input aria-label={placeholder} placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} /></label>;
@@ -38,16 +38,27 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
   const [annul, setAnnul] = useState<Letter>();
   const [error, setError] = useState('');
   const [attach, setAttach] = useState<{ letter: Letter; receipt?: Receipt }>();
+  const [outgoing, setOutgoing] = useState<LetterDraft | 'new'>();
+  const [draftsVersion, setDraftsVersion] = useState(0);
+  const [notice, setNotice] = useState('');
+  const closeOutgoing = useCallback(() => { setOutgoing(undefined); setDraftsVersion((value) => value + 1); }, []);
   const dismiss = useCallback(() => { setNewLetter(false); setReceive(undefined); setAttach(undefined); setRequestFrom(undefined); setAnnul(undefined); }, []);
   const incoming = direction === 'recibida';
-  const readOnly = props.audit?.role === 'supervisor';
+  const readOnly = !canWrite(props.audit);
   return <Remote<Letter[]> api={api} path={`${base}/correspondence?direction=${direction}&order=codigo&annulled=${annulled}`}>{(data, refresh) => <>
     <Heading title={incoming ? 'Correspondencia recibida (C2)' : 'Correspondencia emitida (C1)'}
       subtitle={incoming ? 'Documentos de la entidad con su código C2.parte.n y sus anexos C2.parte.n.m.'
         : 'Oficios y documentos de la comisión con su código C1.parte.n y sus cargos o archivos C1.parte.n.m.'}
       actions={<><DownloadButton download={download} path={`${base}/exports/correspondencia`} filename="correspondencia.xlsx" label="Exportar XLSX" />
-        {!readOnly && <button className="button primary" onClick={() => setNewLetter(true)}><Plus size={17} />{incoming ? 'Registrar documento recibido' : 'Nuevo documento emitido'}</button>}</>} />
+        {!readOnly && <button className="button primary" onClick={() => incoming ? setNewLetter(true) : setOutgoing('new')}><Plus size={17} />{incoming ? 'Registrar documento recibido' : 'Nuevo oficio emitido'}</button>}</>} />
     {error && <Message value={error} />}
+    {notice && <Message kind="info" value={notice} />}
+    {!incoming && !readOnly && <Remote<DraftList> api={api} path={`${base}/letter-drafts?v=${draftsVersion}`}>{(drafts) => <>
+      <PendingDrafts drafts={drafts.items} open={setOutgoing} />
+      {outgoing && <OutgoingDialog api={api} base={base} ai={drafts.ai} initial={outgoing === 'new' ? undefined : outgoing} close={closeOutgoing}
+        emitted={data.filter((entry) => !entry.annulled).map((entry) => ({ id: entry.id, label: `${entry.paper_code || ''} · ${letterTitle(entry)} · ${entry.subject}` }))}
+        onDone={(message) => { setNotice(message); closeOutgoing(); refresh(); }} />}
+    </>}</Remote>}
     <section className="card"><div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Buscar por código, documento, asunto o SGD" />
       <select aria-label="Parte" value={part} onChange={(event) => setPart(event.target.value)}><option value="">Ambas partes</option>
         <option value="1">Parte 1 · Estudio Previo</option><option value="2">Parte 2 · Auditoría</option></select>
@@ -124,7 +135,7 @@ export function RequestsPage(props: PageContext) {
     {(record, refresh) => <RequestDetail {...props} record={record} refresh={refresh} />}
   </Remote>;
   return <><Heading title="Requerimientos de información" subtitle="Oficios de solicitud, numerales, cargos y plazos."
-    actions={props.audit?.role !== 'supervisor' && <a className="button primary" href="#/requerimientos/nuevo"><Plus size={17} />Nuevo requerimiento</a>} />
+    actions={canWrite(props.audit) && <a className="button primary" href="#/requerimientos/nuevo"><Plus size={17} />Nuevo requerimiento</a>} />
     <Remote<RequestRecord[]> api={api} path={`${base}/requests`}>{(data) => <section className="card">
       <div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Buscar oficio o asunto" /></div>
       <Table headings={['Oficio', 'Asunto', 'Notificación', 'Vencimiento vigente', 'Estado del plazo']} rows={data
@@ -148,18 +159,21 @@ export function RequestsPage(props: PageContext) {
 
 function RequestDetail(props: PageContext & { record: RequestRecord; refresh: () => void }) {
   const { api, base, record, refresh } = props;
-  const readOnly = props.audit?.role === 'supervisor';
+  const readOnly = !canWrite(props.audit);
   const [mode, setMode] = useState<'item' | 'notification' | 'extension' | 'attach'>();
   const [edit, setEdit] = useState<Item>();
   const close = useCallback(() => { setMode(undefined); setEdit(undefined); }, []);
   const saved = () => { close(); refresh(); };
   return <>
     <a className="back-link" href="#/requerimientos"><ArrowLeft size={15} />Requerimientos</a>
-    <Heading title={`${record.letter.paper_code ? `${record.letter.paper_code} · ` : ''}${letterTitle(record.letter)}`} subtitle={record.letter.subject} actions={props.audit?.role !== 'supervisor' && <>
+    <Heading title={`${record.letter.paper_code ? `${record.letter.paper_code} · ` : ''}${letterTitle(record.letter)}`} subtitle={record.letter.subject} actions={canWrite(props.audit) && <>
       <button className="button secondary" onClick={() => setMode('attach')}><FileUp size={17} />Adjuntar oficio o cargo</button>
       <button className="button primary" onClick={() => setMode('item')}><ListPlus size={18} />Agregar numeral</button></>} />
     <div className="detail-grid">
       <section className="card detail-card"><h2>Cargo y plazo</h2><dl>
+        <div><dt>Entidad notificada</dt><dd>{record.letter.entity || '—'}</dd></div>
+        {(record.letter.recipient_name || record.letter.recipient_role) && <div><dt>Dirigido a</dt>
+          <dd>{[record.letter.recipient_name, record.letter.recipient_role].filter(Boolean).join(' · ')}</dd></div>}
         <div><dt>Notificación efectiva</dt><dd>{displayDate(record.notification?.effective)}</dd></div>
         <div><dt>Referencia del cargo</dt><dd>{record.notification?.reference || '—'}</dd></div>
         <div><dt>Plazo original</dt><dd>{displayDate(record.original_due)} · {record.business_days} días hábiles</dd></div>
@@ -243,7 +257,7 @@ export function MatrixPage(props: PageContext) {
             {entry.legacy_status && <Badge value={entry.legacy_status} />}</div>,
           [`${entry.evidence_count} confirmados`, entry.proposed_count ? `${entry.proposed_count} propuestos` : '',
             entry.imported_count ? `${entry.imported_count} importados sin verificar` : ''].filter(Boolean).join(' · '),
-          <button className="link-button" onClick={() => setActive(entry)}>{props.audit?.role === 'supervisor' ? 'Ver' : 'Revisar'}</button>,
+          <button className="link-button" onClick={() => setActive(entry)}>{!canWrite(props.audit) ? 'Ver' : 'Revisar'}</button>,
         ])} />
       </section>
       {active && <EvidenceDialog {...props} active={active} close={close} onChange={refresh} />}
@@ -252,7 +266,7 @@ export function MatrixPage(props: PageContext) {
 }
 
 function EvidenceDialog({ api, base, audit, active, close, onChange }: PageContext & { active: MatrixRow; close: () => void; onChange: () => void }) {
-  const readOnly = audit?.role === 'supervisor';
+  const readOnly = !canWrite(audit);
   const [selected, setSelected] = useState('');
   const [edit, setEdit] = useState<Evidence>();
   const itemPath = `${base}/request-items/${active.id}`;

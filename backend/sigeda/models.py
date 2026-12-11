@@ -223,6 +223,31 @@ class Correspondence(Scoped, Base):
     annulled_reason: Mapped[str | None] = mapped_column(Text)
     annulled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     annulled_by: Mapped[str | None] = mapped_column(String(36))
+    # Tipo de oficio emitido: requerimiento, ampliacion (de plazo) o comunicacion (o coordinación).
+    letter_type: Mapped[str | None] = mapped_column(String(30))
+    recipient_name: Mapped[str | None] = mapped_column(String(250))
+    recipient_role: Mapped[str | None] = mapped_column(String(250))
+
+
+LETTER_TYPES = ("requerimiento", "ampliacion", "comunicacion")
+
+
+class LetterDraft(Scoped, Base):
+    """Documento subido y propuesta de registro (IA o manual) pendiente de revisión del auditor."""
+
+    __tablename__ = "letter_drafts"
+    __table_args__ = scoped(ref("document_id", "documents"), ref("letter_id", "correspondence"))
+    document_id: Mapped[str] = mapped_column(String(36))
+    status: Mapped[str] = mapped_column(String(20), default="lista")
+    source: Mapped[str] = mapped_column(String(20), default="manual")
+    proposal: Mapped[dict] = mapped_column(JSONB, default=dict)
+    notes: Mapped[str] = mapped_column(Text, default="")
+    model: Mapped[str | None] = mapped_column(String(60))
+    usage: Mapped[dict] = mapped_column(JSONB, default=dict)
+    letter_id: Mapped[str | None] = mapped_column(String(36))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_by: Mapped[str | None] = mapped_column(String(36))
+    updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class CorrespondenceLink(Scoped, Base):

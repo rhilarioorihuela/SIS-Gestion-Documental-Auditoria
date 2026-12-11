@@ -88,7 +88,7 @@ export function Table({ headings, rows, pageSize = 10, empty }: {
   </>;
 }
 
-export function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+export function Modal({ title, children, close, wide }: { title: string; children: ReactNode; close: () => void; wide?: boolean }) {
   const id = useId();
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -111,7 +111,7 @@ export function Modal({ title, children, close }: { title: string; children: Rea
     return () => { window.removeEventListener('keydown', key); previous?.focus(); };
   }, [close, id]);
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <section id={id} className="modal" role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
+    <section id={id} className={wide ? 'modal modal-wide' : 'modal'} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
       <header><h2 id={`${id}-title`}>{title}</h2><button className="icon-button" onClick={close} aria-label="Cerrar"><X size={20} /></button></header>
       {children}
     </section>
@@ -150,6 +150,10 @@ export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>,
     <button type="button" className="reveal" aria-label={label} title={label}
       onClick={(event) => { event.preventDefault(); setReveal(!reveal); }}>{reveal ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>;
 }
+
+/** Toda persona de la comisión registra y modifica (el supervisor tiene las facultades del jefe). */
+export const canWrite = (audit?: { role?: string | null }) => Boolean(audit?.role);
+export const isChief = (role?: string | null) => role === 'jefe' || role === 'supervisor';
 
 export const value = (form: FormData, field: string) => String(form.get(field) ?? '').trim();
 export const nullable = (form: FormData, field: string) => value(form, field) || null;

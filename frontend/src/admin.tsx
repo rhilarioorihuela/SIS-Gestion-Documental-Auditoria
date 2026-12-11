@@ -5,7 +5,7 @@ import { json } from './api';
 import type { PageContext } from './pages';
 import { NewAuditDialog, ROLE_LABELS } from './lifecycle';
 import { DownloadButton } from './repository';
-import { Badge, Field, Form, Heading, Message, Modal, PasswordInput, Remote, Table, displayDate, list, nullable, value } from './ui';
+import { Badge, Field, Form, Heading, Message, Modal, PasswordInput, Remote, Table, displayDate, isChief, list, nullable, value } from './ui';
 
 const REGIONS = [
   'Amazonas', 'Áncash', 'Apurímac', 'Arequipa', 'Ayacucho', 'Cajamarca', 'Callao', 'Cusco', 'Huancavelica', 'Huánuco', 'Ica', 'Junín',
@@ -156,7 +156,7 @@ export function SettingsPage({ api, base }: PageContext) {
       <div className="detail-grid">
         <section className="card"><header className="card-header"><div><h2>Calendario de plazos</h2><p>Versión {settings.calendar_version} · America/Lima</p></div>
           <a className="button secondary compact" href="#/feriados">Ver feriados</a></header>
-          {settings.role === 'jefe' ? <Form label="Guardar calendario" onSave={async (form) => {
+          {isChief(settings.role) ? <Form label="Guardar calendario" onSave={async (form) => {
             await api(`${base}/settings/calendar`, json('PUT', { holidays: list(form, 'holidays'), region: value(form, 'region') || null }));
             setNotice('Calendario actualizado. Los vencimientos de los requerimientos notificados se recalcularon.'); refresh();
           }}>
@@ -171,6 +171,7 @@ export function SettingsPage({ api, base }: PageContext) {
         <section className="card detail-card"><h2>Integraciones</h2><dl>
           <div><dt>Almacenamiento activo</dt><dd>Local (volumen del servidor)</dd></div>
           <div><dt>Google Drive</dt><dd>{settings.drive_status === 'sin_configurar' ? 'Sin configurar' : 'Adaptador de lectura pendiente de integración'}</dd></div>
+          <div><dt>Lectura de oficios con IA (Claude)</dt><dd>{settings.claude_status === 'configurada' ? 'Configurada' : 'Sin clave'}</dd></div>
           <div><dt>OpenAI</dt><dd>{settings.ai_status === 'deshabilitada' ? 'Deshabilitada' : 'Configurada · sin verificación externa'}</dd></div>
           <div><dt>Inicio de sesión</dt><dd>{settings.auth_mode === 'local' ? 'Cuentas locales administradas' : settings.auth_mode === 'demo' ? 'Demostración' : 'Institucional (OIDC)'}</dd></div>
         </dl></section>

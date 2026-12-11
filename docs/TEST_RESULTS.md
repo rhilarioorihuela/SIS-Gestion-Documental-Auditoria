@@ -1,5 +1,24 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: destinatario en tres campos y OCR local
+
+| Comprobación | Resultado |
+| --- | --- |
+| Migración `0010` | Aplicada en la base de trabajo (respaldo `sigeda-antes-0010-20261211-114020.dump`) y en `sigeda_test`. |
+| Suite completa (API :8001, sin clave de IA) | **19 aprobadas**. Nueva `test_outgoing_pdf_source` (texto / OCR / imagen y `TESSERACT_CMD`); `test_outgoing_letter_manual` y la normalización verifican entidad, nombre y cargo. |
+| Prueba real con Claude (oficio sintético) | Propuso entidad y cargo; dejó el nombre vacío porque el documento no lo trae y lo advirtió en sus observaciones. |
+| Supervisor con facultades de jefe | Prueba de flujo actualizada: el supervisor configura el calendario y edita feriados. Captura en Edge con el botón "Nuevo oficio emitido" visible. |
+| Tesseract | **No instalado aún**: la red bloquea GitHub para descargas automáticas. Sin él, los escaneados siguen el camino anterior (PDF a la IA). |
+
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: oficio emitido con IA
+
+| Comprobación | Resultado |
+| --- | --- |
+| Migración `0009` | Aplicada en la base de trabajo (respaldo previo) y en `sigeda_test`. |
+| Suite completa contra la API de pruebas (:8001, sin clave de IA: no consume saldo) | **18 aprobadas**. Nuevas: `test_outgoing_proposal_normalization` (resumen ≤ 50, máximo 50 puntos, numerales únicos, cruce de reiterados por número o código) y `test_outgoing_letter_manual` (solo PDF, borrador sin duplicar, numerales repetidos 422, número obligatorio si pide información, código C1 y archivo .1, puntos con resumen, vencimiento, reiterativo, 409 al aceptar dos veces o resubir el PDF, descarte). |
+| Prueba real con Claude (`claude-opus-5-5`, esfuerzo medio) | Oficio **sintético** de una página: 21 s, 3 038 tokens de entrada y 1 213 de salida (≈ US$ 0,04). Propuso número, fecha, asunto, tipo *requerimiento*, reiterativo del C1.1.1, 6 puntos con resumen y plazo de 5 días, todo correcto. Quedó como borrador pendiente en la auditoría demo para la revisión del usuario. |
+| Frontend | `npm run build` sin errores; capturas en Edge del flujo (subir, analizando, revisión, pendientes) sin errores de página. |
+
 ## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: feriados
 
 | Comprobación | Resultado |

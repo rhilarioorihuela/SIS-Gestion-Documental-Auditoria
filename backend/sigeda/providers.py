@@ -98,4 +98,5 @@ def provider_status(settings):
         "storage_mode": "local",
         "drive_status": "adaptador_sin_integracion" if os.environ.get("GOOGLE_DRIVE_ACCESS_TOKEN") else "sin_configurar",
         "ai_status": "habilitada_sin_verificacion" if settings.ai_enabled and os.environ.get("OPENAI_API_KEY") else "deshabilitada",
+        "claude_status": "configurada" if (os.environ.get("ANTHROPIC_API_KEY") or "").strip() else "sin_clave",
     }

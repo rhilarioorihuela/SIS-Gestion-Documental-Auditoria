@@ -2,7 +2,7 @@ import { CheckCircle2, Circle, CircleDot, Pencil, Users } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import type { Audit, Client, CommissionEntry, CommissionInput, Member, Overview, Person, StageView, SupervisionSummary, User } from './api';
 import { json } from './api';
-import { Badge, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, nullable, value } from './ui';
+import { Badge, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, isChief, nullable, value } from './ui';
 
 export const ROLE_LABELS: Record<string, string> = {
   supervisor: 'Supervisor(a)', jefe: 'Jefe(a) de Comisión', integrante: 'Integrante', admin: 'Administración',
@@ -163,7 +163,7 @@ export function AuditSheetPage({ api, auditId, user, onChanged }: {
   const closeDialog = useCallback(() => setDialog(undefined), []);
   return <Remote<Overview> api={api} path={`${base}/overview`}>{(overview, refresh) => {
     const { audit, stages } = overview;
-    const chief = audit.role === 'jefe';
+    const chief = isChief(audit.role);
     const manager = chief || Boolean(user?.is_admin);
     const current = stages.find((stage) => stage.status === 'en_curso');
     const done = () => { closeDialog(); refresh(); onChanged(); };

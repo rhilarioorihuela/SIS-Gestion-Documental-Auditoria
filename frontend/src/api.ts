@@ -25,10 +25,23 @@ export interface CommissionInput { supervisor_id: string; chief_id: string; memb
 export interface Receipt { id: string; received: string | null; channel: string; sgd_codes: string[]; completeness: string; late?: boolean | null }
 export interface Letter {
   id: string; direction: string; kind: string; number: string | null; issued: string | null;
-  entity: string; subject: string; paper_code: string | null; comment: string; unit?: string | null; reference?: string | null; receipts?: Receipt[];
+  entity: string; recipient_name?: string | null; recipient_role?: string | null; subject: string; paper_code: string | null; comment: string; unit?: string | null; reference?: string | null; receipts?: Receipt[];
   part?: 1 | 2 | null; seq?: number | null; legacy_paper_code?: string | null; annulled?: boolean; annulled_code?: string | null;
   annulled_reason?: string | null; files?: LetterFile[]; links?: { kind: string; target_id: string }[];
 }
+export type LetterType = 'requerimiento' | 'ampliacion' | 'comunicacion';
+export interface OutgoingPoint { numeral: string; text: string; summary: string }
+export interface OutgoingProposal {
+  kind: string; number: string | null; issued: string | null; subject: string; entity: string | null; recipient_name?: string | null; recipient_role?: string | null; letter_type: LetterType;
+  reiterative: boolean; reiterates: string[]; requests_info: boolean; business_days: number | null; points: OutgoingPoint[];
+  references: string[]; notes: string;
+}
+export interface LetterDraft {
+  id: string; status: 'lista' | 'error' | 'aceptada' | 'descartada'; source: 'texto' | 'ocr' | 'imagen' | 'manual';
+  proposal: OutgoingProposal; notes: string; model: string | null; created: string;
+  document: { id: string; name: string; size: number };
+}
+export interface DraftList { items: LetterDraft[]; ai: boolean; types: Record<LetterType, string> }
 export interface LetterFile { id: string; document_id: string; paper_code: string | null; name: string }
 export interface SupervisionSummary {
   parts: Record<'1' | '2', { emitida: number; recibida: number; anulada: number }>;
@@ -78,7 +91,7 @@ export interface SearchResult { document: DocumentRecord; fragment: Fragment | n
 export interface Job { id: string; document_name: string; status: string; errors: string[]; attempts: number; progress: number; updated: string; queue_error?: string }
 export interface Settings {
   holidays: string[]; calendar_version: number; role: string; groups: string[];
-  storage_mode: string; drive_status: string; ai_status: string; auth_mode: string; region: string | null;
+  storage_mode: string; drive_status: string; ai_status: string; auth_mode: string; region: string | null; claude_status?: string;
 }
 export interface Holiday { id: string; day: string; name: string; kind: 'feriado' | 'no_laborable'; region: string | null }
 export interface HolidayList { items: Holiday[]; years: number[]; regions: string[]; can_edit: boolean }

@@ -106,3 +106,54 @@ def test_national_holidays():
     days = dict(national_holidays(2026))
     assert len(days) == 16
     assert days[date(2026, 4, 3)] == "Viernes Santo" and days[date(2026, 12, 9)] == "Batalla de Ayacucho"
+
+
+def test_outgoing_proposal_normalization():
+    from types import SimpleNamespace
+    from sigeda.oficios import normalize, summary_of
+
+    assert summary_of("Remitir el POI 2026.") == "Remitir el POI 2026."
+    long_text = "Remitir copia de los informes de supervisión de las obras ejecutadas durante los años 2024 y 2025"
+    assert summary_of(long_text, "Informes de supervisión de obras 2024-2025") == "Informes de supervisión de obras 2024-2025"
+    assert len(summary_of(long_text, long_text)) == 50
+    letters = [SimpleNamespace(id="a1", paper_code="C1.1.1", number="001-2026-CG/ADE"),
+               SimpleNamespace(id="a2", paper_code="C1.1.2", number="002-2026-CG/ADE")]
+    data = {
+        "tipo_documento": "Oficio", "numero": "005-2026-CG/ADE", "fecha": "2026-11-20", "asunto": "Reitera pedido",
+        "entidad_destinataria": "Gobierno Regional de Lima", "destinatario_nombre": "ING. JUAN PÉREZ ROJAS",
+        "destinatario_cargo": "Gerente General Regional", "tipo_oficio": "requerimiento", "es_reiterativo": True,
+        "reitera_a": [{"codigo": None, "numero": "Oficio N.° 002-2026-CG/ADE"}, {"codigo": "C1.1.1", "numero": "001"},
+                      {"codigo": None, "numero": "099-2025-XYZ"}],
+        "solicita_informacion": True, "plazo_dias_habiles": 5, "referencias": ["Oficio N.° 002-2026-CG/ADE"],
+        "observaciones": "", "puntos": [{"numeral": "1", "texto": f"Punto {n} " + "x" * n, "resumen": "R" * 60} for n in range(1, 56)],
+    }
+    result = normalize(data, letters)
+    assert result["reiterates"] == ["a2", "a1"] and "099-2025-XYZ" in result["notes"]
+    assert len(result["points"]) == 50 and len({p["numeral"] for p in result["points"]}) == 50
+    assert all(len(p["summary"]) <= 50 for p in result["points"])
+    assert result["business_days"] == 5 and result["issued"] == "2026-11-20" and result["requests_info"]
+    assert (result["entity"], result["recipient_name"], result["recipient_role"]) == (
+        "Gobierno Regional de Lima", "ING. JUAN PÉREZ ROJAS", "Gerente General Regional")
+
+
+def test_outgoing_pdf_source(tmp_path, monkeypatch):
+    """PDF con texto: "texto". Escaneado sin Tesseract: "imagen" (se envía a la IA como PDF)."""
+    import pymupdf
+    from sigeda import extraction, oficios
+
+    digital = tmp_path / "digital.pdf"
+    with pymupdf.open() as pdf:
+        pdf.new_page().insert_text((50, 80), "OFICIO N.° 001-2026-CG/ADE Solicito remitir la información siguiente")
+        pdf.save(digital)
+    scanned = tmp_path / "escaneado.pdf"
+    with pymupdf.open() as pdf:
+        pdf.new_page().draw_rect(pymupdf.Rect(50, 50, 300, 300), fill=(0.2, 0.2, 0.2))
+        pdf.save(scanned)
+    monkeypatch.setattr(oficios, "ocr_page", lambda page: None)
+    assert oficios.read_pdf(digital)[1] == "texto"
+    assert oficios.read_pdf(scanned)[1] == "imagen"
+    monkeypatch.setattr(oficios, "ocr_page", lambda page: "OFICIO N.° 002-2026-CG/ADE reconocido por Tesseract en el servidor")
+    pages, source = oficios.read_pdf(scanned)
+    assert source == "ocr" and "Tesseract" in pages[0]
+    monkeypatch.setenv("TESSERACT_CMD", "C:/no/existe/tesseract.exe")
+    assert extraction.tesseract_command() == "C:/no/existe/tesseract.exe"

@@ -1,7 +1,7 @@
 """Feriados y días no laborables compartidos por todas las auditorías.
 
 Cualquier cuenta los consulta. Los registran y actualizan la administración y quienes son jefe de
-comisión en alguna auditoría. Los vencimientos de cada auditoría se recalculan solos la próxima vez
+comisión o supervisor en alguna auditoría. Los vencimientos de cada auditoría se recalculan solos la próxima vez
 que se consultan sus requerimientos (ver workflow.sync_due_dates).
 """
 
@@ -12,7 +12,7 @@ from sqlalchemy import extract, func, select
 
 from . import models as m, schemas as s
 from .feriados import REGIONS, national_holidays
-from .security import Account, account, session, set_scope
+from .security import CHIEF_ROLES, Account, account, session, set_scope
 from .workflow import api, row
 
 Person = Annotated[Account, Depends(account)]
@@ -23,12 +23,12 @@ def can_edit(db, person):
         return True
     set_scope(db, "user_id", person.id)
     return db.scalar(select(func.count()).select_from(m.Member)
-                     .where(m.Member.user_id == person.id, m.Member.role == "jefe")) > 0
+                     .where(m.Member.user_id == person.id, m.Member.role.in_(CHIEF_ROLES))) > 0
 
 
 def editor(person: Person, db=Depends(session)):
     if not can_edit(db, person):
-        raise HTTPException(403, "Solo la administración y la jefatura de comisión actualizan los feriados.")
+        raise HTTPException(403, "Solo la administración, la jefatura y la supervisión actualizan los feriados.")
     return person, db
 
 

@@ -211,11 +211,12 @@ class Scope:
         return row
 
     def require_chief(self):
-        if self.role != "jefe":
-            raise HTTPException(403, "Se requiere el rol de jefe de comisión.")
+        if self.role not in CHIEF_ROLES:
+            raise HTTPException(403, "Se requiere el rol de jefe de comisión o de supervisor.")
 
 
-READ_ONLY_POSTS = ("/search",)
+# El supervisor tiene las mismas facultades que el jefe de comisión (lo reemplaza en vacaciones o licencias).
+CHIEF_ROLES = ("jefe", "supervisor")
 
 
 def authorized(audit_id: UUID, request: Request, user_id: Annotated[str, Depends(current_user)],
@@ -225,8 +226,6 @@ def authorized(audit_id: UUID, request: Request, user_id: Annotated[str, Depends
     role = db.scalar(select(Member.role).where(Member.audit_id == audit_id, Member.user_id == user_id))
     if role is None:
         raise HTTPException(404, "Auditoría no disponible.")
-    if role == "supervisor" and request.method not in ("GET", "HEAD") and not request.url.path.endswith(READ_ONLY_POSTS):
-        raise HTTPException(403, "El rol de supervisión es de consulta: no puede registrar ni modificar información.")
     set_scope(db, "audit_id", audit_id)
     return Scope(db, audit_id, user_id, role)
 
@@ -239,8 +238,8 @@ def managed(audit_id: UUID, person: Annotated[Account, Depends(account)],
     if person.is_admin:
         set_scope(db, "is_admin", "true")
     role = db.scalar(select(Member.role).where(Member.audit_id == audit_id, Member.user_id == person.id))
-    if role != "jefe" and not person.is_admin:
-        raise HTTPException(403 if role else 404, "Solo la jefatura de comisión o la administración gestionan la auditoría.")
+    if role not in CHIEF_ROLES and not person.is_admin:
+        raise HTTPException(403 if role else 404, "Solo la jefatura, la supervisión o la administración gestionan la auditoría.")
     set_scope(db, "audit_id", audit_id)
     return Scope(db, audit_id, person.id, role or "admin")
 

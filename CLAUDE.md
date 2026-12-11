@@ -39,8 +39,8 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
 - Etapas sin retroceso: Por iniciar → **Parte 1** Planeamiento (OS parte 1; cierra con Estudio Previo N.°) → **Parte 2**
   Planificación (OS parte 2; Plan N.°) → Ejecución (Informe Preliminar) → Elaboración de Informe (Informe N.° de SAGU) →
   Concluida (sigue aceptando correspondencia). Al cerrar: número, fecha y documento; la notificación es opcional y posterior.
-- La crean el administrador o el jefe; ambos editan la materia. **Solo el jefe avanza etapas.** El supervisor solo consulta
-  (la API le devuelve 403 en escrituras). Comisión: 1 supervisor, 1 jefe, 1–4 integrantes; puede cambiar al pasar a la Parte 2.
+- La crean el administrador o el jefe; ambos editan la materia. **El supervisor tiene las mismas facultades que el jefe**
+  (lo reemplaza en vacaciones o licencias): registra, avanza etapas y gestiona la comisión; el resto solo consulta. Comisión: 1 supervisor, 1 jefe, 1–4 integrantes; puede cambiar al pasar a la Parte 2.
 - Personas: nombres, código CGR y carrera obligatorios y **en mayúsculas**; nacimiento y celular opcionales, visibles solo
   para jefe, supervisor y administración.
 - Códigos C (automáticos, inmodificables, máx. 4 niveles): emitidos `C1.<parte>.<n>`, recibidos `C2.<parte>.<n>`, sus archivos
@@ -57,7 +57,13 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
 
 - Hecho (rama `mejoras-v0.2`): ciclo de auditoría y comisión, códigos C1/C2 con anulación, vista de supervisión, página
   "Papeles de trabajo", índice documental (5 hojas + CORRESPONDENCIA + LEEME) y expediente ZIP para IA, tema CGR, nombre SADE,
-  datos demo con una sola auditoría (ADE-<año>-1). Migraciones hasta `0007`.
+  datos demo con una sola auditoría (ADE-<año>-1), feriados compartidos, oficio emitido con IA (Claude propone,
+  el auditor acepta; entidad, nombre y cargo del destinatario), OCR local con Tesseract para escaneados y supervisor con
+  facultades de jefe. Migraciones hasta `0010`.
+- Claude: clave `ANTHROPIC_API_KEY` solo en el entorno local (fuera de Git). Tesseract instalado por usuario en
+  `%LOCALAPPDATA%\Programs\Tesseract-OCR` con `spa.traineddata`.
+- Entrega 3 (siguiente): reiterativos con estado por punto en la cadena, respuestas que valen para original y reiterativos,
+  ampliaciones de plazo (concedida, parcial, denegada y silencio administrativo positivo).
 - Pendiente / próximos pasos:
   - Que el usuario siga revisando cada pantalla y pida ajustes.
   - Decidir si se desactiva el modo demostración para la presentación (oculta "Cuentas de prueba").

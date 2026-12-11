@@ -87,7 +87,7 @@ function Login({ onLogin, health }: { onLogin: (token: string, user: User) => vo
       {demo && <div className="demo-accounts"><strong>Cuentas de prueba</strong>
         <button onClick={() => selectDemo('jefe@sigeda.demo')}><span>Jefa de comisión <small>Auditoría de demostración</small></span><ArrowRight size={16} /></button>
         <button onClick={() => selectDemo('integrante@sigeda.demo')}><span>Integrante <small>Auditoría de demostración</small></span><ArrowRight size={16} /></button>
-        <button onClick={() => selectDemo('supervisor@sigeda.demo')}><span>Supervisora <small>Solo consulta</small></span><ArrowRight size={16} /></button>
+        <button onClick={() => selectDemo('supervisor@sigeda.demo')}><span>Supervisora <small>Mismas funciones que la jefa</small></span><ArrowRight size={16} /></button>
       </div>}
       <p className="login-help"><strong>¿Olvidó su contraseña?</strong> Solicite el restablecimiento a la administración del sistema.</p>
     </div></section>
@@ -157,10 +157,7 @@ function App() {
   </main>;
   const workable = audits.filter((entry) => entry.role);
   const audit = workable.find((entry) => entry.id === selected) || workable[0];
-  // El supervisor solo consulta: no ve importación ni configuración de la auditoría.
-  const supervisor = audit?.role === 'supervisor' && !user?.is_admin;
-  const visible = supervisor ? modules.map((group) => group.group === 'Administración'
-    ? { ...group, items: group.items.filter((item) => ['procesamientos', 'feriados'].includes(item.key)) } : group) : modules;
+  const visible = modules;
   const navigation = user?.is_admin ? visible.map((group) => group.group === 'Administración'
     ? { ...group, items: [...group.items, adminModule] } : group) : visible;
   const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
@@ -184,8 +181,8 @@ function App() {
       case 'repositorio': content = <RepositoryPage {...pageProps} key={`${base}-${current.detail || ''}`} />; break;
       case 'buscador': content = <SearchPage {...pageProps} key={base} />; break;
       case 'procesamientos': content = <JobsPage {...pageProps} key={base} />; break;
-      case 'configuracion': content = supervisor ? <Message kind="info" value="El supervisor consulta la auditoría; la configuración corresponde a la comisión." /> : <SettingsPage {...pageProps} key={base} />; break;
-      case 'importacion': content = supervisor ? <Message kind="info" value="El supervisor consulta la auditoría; la importación corresponde a la comisión." /> : <ImportsPage {...pageProps} key={base} />; break;
+      case 'configuracion': content = <SettingsPage {...pageProps} key={base} />; break;
+      case 'importacion': content = <ImportsPage {...pageProps} key={base} />; break;
       default: content = <DashboardPage {...pageProps} key={base} />;
     }
   }

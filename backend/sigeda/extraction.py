@@ -1,6 +1,7 @@
 from pathlib import Path, PurePosixPath
 import os
 import re
+import shutil
 import stat
 import subprocess
 from zipfile import ZipFile
@@ -38,6 +39,37 @@ def inspect_office(path):
             archive_name(item)
 
 
+def tesseract_command():
+    """Ejecutable de Tesseract: TESSERACT_CMD, el PATH o la instalación de Windows (para todos o por usuario)."""
+    configured = os.environ.get("TESSERACT_CMD")
+    if configured:
+        return configured
+    found = shutil.which("tesseract")
+    if found:
+        return found
+    for base in (os.environ.get("ProgramFiles", r"C:\Program Files"), Path(os.environ.get("LOCALAPPDATA", "")) / "Programs"):
+        candidate = Path(base) / "Tesseract-OCR" / "tesseract.exe"
+        if candidate.exists():
+            return str(candidate)
+    return None
+
+
+def ocr_page(page):
+    """Texto de una página escaneada con Tesseract (en el propio servidor, sin servicios externos), o None."""
+    command = tesseract_command()
+    if not command or page.rect.width * page.rect.height * (180 / 72) ** 2 > 24_000_000:
+        return None
+    pixmap = page.get_pixmap(dpi=180)
+    try:
+        output = subprocess.run(
+            [command, "stdin", "stdout", "-l", os.environ.get("OCR_LANGUAGE", "spa")],
+            input=pixmap.tobytes("png"), capture_output=True, check=True, timeout=40,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return None
+    return output.stdout.decode("utf-8", "replace")
+
+
 def pdf_parts(path):
     with pymupdf.open(path, filetype="pdf") as pdf:
         if pdf.needs_pass or len(pdf) > MAX_PAGES:
@@ -48,21 +80,13 @@ def pdf_parts(path):
             if len(re.sub(r"\W", "", text)) >= 12:
                 yield text, anchor, "PyMuPDF", "digital"
                 continue
-            if page.rect.width * page.rect.height * (180 / 72) ** 2 > 24_000_000:
-                yield "", anchor, "Tesseract", "ocr_error"
-                continue
-            pixmap = page.get_pixmap(dpi=180)
-            try:
-                output = subprocess.run(
-                    ["tesseract", "stdin", "stdout", "-l", os.environ.get("OCR_LANGUAGE", "spa")],
-                    input=pixmap.tobytes("png"), capture_output=True, check=True, timeout=40,
-                )
-            except (subprocess.SubprocessError, OSError):
+            recognized = ocr_page(page)
+            if recognized is None:
                 if text:
                     yield text, anchor, "PyMuPDF", "digital"
                 yield "", anchor, "Tesseract", "ocr_error"
                 continue
-            yield output.stdout.decode("utf-8", "replace"), anchor, "Tesseract", "ocr"
+            yield recognized, anchor, "Tesseract", "ocr"
 
 
 def docx_parts(path):

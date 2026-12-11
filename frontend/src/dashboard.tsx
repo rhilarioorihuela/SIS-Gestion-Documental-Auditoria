@@ -1,7 +1,7 @@
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarClock, ClipboardList, FileStack, FolderOpen, Plus, Send } from 'lucide-react';
 import type { Dashboard as Metrics } from './api';
 import type { PageContext } from './pages';
-import { Badge, Empty, Heading, Remote, Table, displayDate, displayMonth, letterTitle } from './ui';
+import { Badge, Empty, Heading, Remote, Table, displayDate, displayMonth, letterTitle, canWrite } from './ui';
 
 const coverage = [
   { id: 'completa', label: 'Completa', color: '#08766e' },
@@ -55,7 +55,7 @@ function Deadlines({ data }: { data: Metrics }) {
 export function DashboardPage({ api, base, audit }: PageContext) {
   return <>
     <Heading title="Panel de control" subtitle="Seguimiento de correspondencia, plazos y evidencia de la auditoría activa."
-      actions={audit?.role !== 'supervisor' && <a className="button primary" href="#/requerimientos/nuevo"><Plus size={18} /> Nuevo requerimiento</a>} />
+      actions={canWrite(audit) && <a className="button primary" href="#/requerimientos/nuevo"><Plus size={18} /> Nuevo requerimiento</a>} />
     <Remote<Metrics> api={api} path={`${base}/dashboard`}>{(data) => <>
       <div className="metrics-grid">
         {[
