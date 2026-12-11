@@ -37,6 +37,9 @@ export function UploadDialog({ api, base, close, onUploaded, letter, receipt, de
         <Field label="Archivo"><input name="file" type="file" required /></Field>
         <Field label="Grupo documental"><select name="group" defaultValue={defaultGroup || '00_ENTRADA'}>
           {settings.groups.map((group) => <option key={group}>{group}</option>)}</select></Field>
+        {letter && !receipt && <><label className="check-field"><input type="checkbox" name="main" value="true" />
+          Es el documento principal (el oficio o la carta misma)</label>
+          <p className="muted">El principal lleva el mismo código de la comunicación (C1.1.1); los cargos y anexos se numeran C1.1.1.1, C1.1.1.2…</p></>}
         <p className="muted">Extracción disponible para PDF, Word, Excel y texto. Los ZIP se inventarían y procesan como paquetes.</p>
       </Form>}</Remote>}
   </Modal>;

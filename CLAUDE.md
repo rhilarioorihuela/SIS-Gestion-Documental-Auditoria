@@ -43,8 +43,8 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
   (lo reemplaza en vacaciones o licencias): registra, avanza etapas y gestiona la comisión; el resto solo consulta. Comisión: 1 supervisor, 1 jefe, 1–4 integrantes; puede cambiar al pasar a la Parte 2.
 - Personas: nombres, código CGR y carrera obligatorios y **en mayúsculas**; nacimiento y celular opcionales, visibles solo
   para jefe, supervisor y administración.
-- Códigos C (automáticos, inmodificables, máx. 4 niveles): emitidos `C1.<parte>.<n>`, recibidos `C2.<parte>.<n>`, sus archivos
-  `<código>.<m>`. La parte la da la etapa; una respuesta toma la parte del oficio que responde. Al anular, el código queda
+- Códigos C (automáticos, inmodificables, máx. 4 niveles): emitidos `C1.<parte>.<n>`, recibidos `C2.<parte>.<n>`. El archivo
+  principal (el oficio o la carta misma) lleva el mismo código; sus cargos y anexos son `<código>.<m>` desde 1. La parte la da la etapa; una respuesta toma la parte del oficio que responde. Al anular, el código queda
   libre y lo ocupa el siguiente documento. Importación histórica: `C1.n` → `C1.1.n` conservando el original.
 - Ficha: la comisión se muestra por parte ("Parte 1 - Planeamiento - Estudio Previo") en viñetas: cargo y nombre completo.
 
@@ -59,7 +59,8 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
   "Papeles de trabajo", índice documental (5 hojas + CORRESPONDENCIA + LEEME) y expediente ZIP para IA, tema CGR, nombre SADE,
   datos demo con una sola auditoría (ADE-<año>-1), feriados compartidos, oficio emitido con IA (Claude propone,
   el auditor acepta; entidad, nombre y cargo del destinatario), OCR local con Tesseract para escaneados y supervisor con
-  facultades de jefe. Migraciones hasta `0010`.
+  facultades de jefe; archivo principal con el código del oficio (C1.1.1) y adjuntos .1, .2. Lectura con Haiku 5.5 y
+  botón para releer con Opus 5.5. Migraciones hasta `0011`.
 - Claude: clave `ANTHROPIC_API_KEY` solo en el entorno local (fuera de Git). Tesseract instalado por usuario en
   `%LOCALAPPDATA%\Programs\Tesseract-OCR` con `spa.traineddata`.
 - Entrega 3 (siguiente): reiterativos con estado por punto en la cadena, respuestas que valen para original y reiterativos,

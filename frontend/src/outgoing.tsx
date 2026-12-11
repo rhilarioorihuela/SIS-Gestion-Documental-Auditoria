@@ -1,4 +1,7 @@
 import { FileText, Loader2, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
+
+const modelLabel = (model: string) => model.includes('opus') ? 'Claude Opus (modelo avanzado)'
+  : model.includes('haiku') ? 'Claude Haiku (modelo económico)' : model.includes('sonnet') ? 'Claude Sonnet' : model;
 import { useState } from 'react';
 import type { Client, LetterDraft, LetterType, OutgoingPoint, OutgoingProposal } from './api';
 import { json } from './api';
@@ -86,9 +89,9 @@ function Review({ api, base, ai, emitted, draft, setDraft, setBusy, close, onDon
   function setPoint(index: number, patch: Partial<OutgoingPoint>) {
     setPoints((current) => current.map((point, position) => position === index ? { ...point, ...patch } : point));
   }
-  async function reanalyze() {
-    setError(''); setBusy('Leyendo nuevamente el documento con IA…');
-    try { setDraft(await api<LetterDraft>(`${base}/letter-drafts/${draft.id}/analyze`, { method: 'POST' })); }
+  async function reanalyze(advanced = false) {
+    setError(''); setBusy(advanced ? 'Leyendo el documento con el modelo avanzado (Opus)…' : 'Leyendo nuevamente el documento con IA…');
+    try { setDraft(await api<LetterDraft>(`${base}/letter-drafts/${draft.id}/analyze${advanced ? '?advanced=true' : ''}`, { method: 'POST' })); }
     catch (reason) { setError((reason as Error).message); } finally { setBusy(''); }
   }
   async function discard() {
@@ -123,7 +126,13 @@ function Review({ api, base, ai, emitted, draft, setDraft, setBusy, close, onDon
       {draft.notes && <Message kind={draft.status === 'error' ? 'error' : 'info'} value={draft.notes} />}
       {proposal.notes && draft.source !== 'manual' && <Message kind="info" value={`Observaciones de la IA: ${proposal.notes}`} />}
       {proposal.references?.length > 0 && <p className="muted">Referencias detectadas: {proposal.references.join(' · ')}</p>}
-      {ai && <button type="button" className="link-button" onClick={reanalyze}><RefreshCw size={14} /> Volver a leer con IA</button>}
+      {draft.source !== 'manual' && draft.model && <p className="muted">Leído con {modelLabel(draft.model)}
+        {draft.usage?.cost_usd != null && ` · costo aproximado US$ ${draft.usage.cost_usd.toFixed(3)}`}</p>}
+      {ai && <div className="reread-actions">
+        <button type="button" className="link-button" onClick={() => reanalyze()}><RefreshCw size={14} /> Volver a leer con IA</button>
+        <button type="button" className="link-button" onClick={() => reanalyze(true)}
+          title="Para oficios largos, con tablas, escaneos de mala calidad o muchos puntos. Cuesta unas 25 veces más."><Sparkles size={14} /> Leer con modelo avanzado (Opus)</button>
+      </div>}
 
       <h3 className="form-section">Datos del documento</h3>
       <div className="form-grid three">

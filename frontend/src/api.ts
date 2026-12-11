@@ -38,7 +38,7 @@ export interface OutgoingProposal {
 }
 export interface LetterDraft {
   id: string; status: 'lista' | 'error' | 'aceptada' | 'descartada'; source: 'texto' | 'ocr' | 'imagen' | 'manual';
-  proposal: OutgoingProposal; notes: string; model: string | null; created: string;
+  proposal: OutgoingProposal; notes: string; model: string | null; created: string; usage?: { cost_usd?: number };
   document: { id: string; name: string; size: number };
 }
 export interface DraftList { items: LetterDraft[]; ai: boolean; types: Record<LetterType, string> }

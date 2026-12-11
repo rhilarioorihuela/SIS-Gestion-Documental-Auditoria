@@ -256,3 +256,5 @@ input[type=checkbox] { accent-color: var(--rojo); }
 .step-en_curso { border-color: var(--borde); border-top-color: var(--rojo); box-shadow: 0 8px 24px rgba(224, 28, 25, .12); }
 .step-en_curso .timeline-icon { color: var(--rojo); }
 input::placeholder { font-weight: 400; }
+
+.reread-actions { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; }

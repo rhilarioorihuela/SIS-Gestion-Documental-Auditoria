@@ -1,6 +1,7 @@
 """Códigos C de papeles de trabajo.
 
-C1.<parte>.<n> para documentos emitidos y C2.<parte>.<n> para recibidos; sus archivos son <código>.<m>.
+C1.<parte>.<n> para documentos emitidos y C2.<parte>.<n> para recibidos. El archivo principal (el oficio o la
+carta misma) lleva el mismo código de la comunicación; sus adjuntos (cargos, anexos) son <código>.<m>, desde 1.
 El correlativo es automático, inmodificable y sin huecos: al anular un registro su código queda libre
 y lo toma el siguiente documento que se registre en la misma dirección y parte.
 """
@@ -71,9 +72,15 @@ def assign(ctx, letter, part=None, wanted=None):
     return letter.paper_code
 
 
-def assign_attachment(ctx, occurrence):
-    """<código de la comunicación>.<m> para un archivo cargado directamente en la comunicación."""
-    if occurrence.seq or not occurrence.letter_id or occurrence.package_id:
+MAIN = 0  # correlativo interno del archivo principal: su código es el de la comunicación
+
+
+def assign_attachment(ctx, occurrence, main=False):
+    """Código del archivo cargado en una comunicación.
+
+    Principal (`main`): el mismo código de la comunicación (C1.1.1). Adjunto: <código>.<m> con m desde 1 (C1.1.1.1).
+    """
+    if occurrence.seq is not None or not occurrence.letter_id or occurrence.package_id:
         return occurrence.paper_code
     letter = ctx.get(m.Correspondence, occurrence.letter_id)
     if not letter.paper_code:
@@ -81,8 +88,13 @@ def assign_attachment(ctx, occurrence):
     lock(ctx, "file", letter.id)
     used = set(ctx.db.scalars(select(m.Occurrence.seq).where(
         m.Occurrence.audit_id == ctx.audit_id, m.Occurrence.letter_id == letter.id, m.Occurrence.seq.is_not(None), m.Occurrence.id != occurrence.id)))
-    occurrence.seq = smallest_free(used)
-    occurrence.paper_code = f"{letter.paper_code}.{occurrence.seq}"
+    if main:
+        if MAIN in used:
+            raise HTTPException(409, f"{letter.paper_code} ya tiene su documento principal. Retírelo primero o cargue este archivo como adjunto.")
+        occurrence.seq, occurrence.paper_code = MAIN, letter.paper_code
+    else:
+        occurrence.seq = smallest_free(used)
+        occurrence.paper_code = f"{letter.paper_code}.{occurrence.seq}"
     ctx.db.flush()
     return occurrence.paper_code
 

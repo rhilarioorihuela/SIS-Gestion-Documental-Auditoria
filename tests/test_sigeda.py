@@ -462,7 +462,15 @@ def test_outgoing_letter_manual(context):
     body["points"][1]["numeral"] = "2"
     result = user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json=body)
     code = result["letter"]["paper_code"]
-    assert code.startswith("C1.") and result["file_code"] == f"{code}.1"
+    assert code.startswith("C1.") and result["file_code"] == code  # el PDF del oficio lleva el código del oficio
+    letter_id = result["letter"]["id"]
+    cargo = user.call("POST", f"{base}/documents", 201, data={"letter_id": letter_id, "group": "02_REQUERIMIENTOS_INFORMACION"},
+                      files={"file": ("cargo.txt", f"Cargo {uuid4().hex}".encode(), "text/plain")})
+    user.call("POST", f"{base}/documents", 409, data={"letter_id": letter_id, "group": "02_REQUERIMIENTOS_INFORMACION", "main": "true"},
+              files={"file": ("otro-principal.txt", f"Principal {uuid4().hex}".encode(), "text/plain")})
+    listed = next(entry for entry in user.call("GET", f"{base}/correspondence?direction=emitida") if entry["id"] == letter_id)
+    files = [entry["paper_code"] for entry in listed["files"]]
+    assert files == [code, f"{code}.1"] and cargo["document"]["id"]
     assert result["letter"]["letter_type"] == "requerimiento"
     assert (result["letter"]["recipient_name"], result["letter"]["recipient_role"]) == ("ING. PERSONA FICTICIA", "Gerente General")
     detail = user.call("GET", f"{base}/requests/{result['request_id']}")
@@ -478,5 +486,6 @@ def test_outgoing_letter_manual(context):
     assert plain["request_id"] is None
     third = user.call("POST", f"{base}/letter-drafts", 201, files={
         "file": ("descartar.pdf", synthetic_pdf(f"Descartar {uuid4().hex}"), "application/pdf")})
+    assert user.call("POST", f"{base}/letter-drafts/{third['id']}/analyze?advanced=true")["source"] == "manual"  # sin clave: manual
     assert user.call("POST", f"{base}/letter-drafts/{third['id']}/discard")["status"] == "descartada"
     assert all(entry["id"] != third["id"] for entry in user.call("GET", f"{base}/letter-drafts")["items"])

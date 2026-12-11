@@ -53,7 +53,7 @@ def documents(ctx: Access, group: str | None = None, status: str | None = None, 
 @audits.post("/documents", status_code=201)
 def upload(ctx: Access, file: Annotated[UploadFile, File()],
            group: Annotated[str, Form()] = "00_ENTRADA", letter_id: Annotated[str | None, Form()] = None,
-           receipt_id: Annotated[str | None, Form()] = None):
+           receipt_id: Annotated[str | None, Form()] = None, main: Annotated[bool, Form()] = False):
     if group not in settings(ctx).groups:
         raise HTTPException(422, "Seleccione un grupo documental válido.")
     if letter_id and ctx.get(m.Correspondence, letter_id).annulled:
@@ -69,7 +69,7 @@ def upload(ctx: Access, file: Annotated[UploadFile, File()],
     document = register_document(ctx, file.file, name, group)
     package = ctx.add(m.Package, document_id=document.id) if Path(name).suffix.lower() == ".zip" else None
     occurrence = ctx.add(m.Occurrence, document_id=document.id, letter_id=letter_id, receipt_id=receipt_id, path=name)
-    papers.assign_attachment(ctx, occurrence)
+    papers.assign_attachment(ctx, occurrence, main=bool(letter_id) and main)
     job = ctx.add(m.Job, document_id=document.id, occurrence_id=occurrence.id, package_id=package.id if package else None)
     log(ctx, "documento_registrado", document.id)
     return {"document": row(document), "job": enqueue(ctx, job)}

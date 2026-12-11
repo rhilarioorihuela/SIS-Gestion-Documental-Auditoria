@@ -1,5 +1,14 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: elección de modelo y archivo principal
+
+| Comprobación | Resultado |
+| --- | --- |
+| Evaluación de modelos (3 oficios sintéticos: reiterativo con texto, el mismo escaneado con OCR, ampliación con literales y destinatario con nombre) | Opus 5.5: US$ 0,037–0,043 y 10–12 s; Sonnet 5.5: US$ 0,013–0,016 y 5–6 s; **Haiku 5.5: US$ 0,0014–0,0016** y 9–11 s. Los tres acertaron número, fecha, tipo, reiterado (C1.1.1), entidad, nombre, cargo, plazo y puntos; difieren solo en la redacción de algunos resúmenes. Se adopta Haiku por defecto y Opus a pedido. |
+| Flujo en Edge | Haiku leyó el oficio de ampliación (US$ 0,001, 16 s); "Leer con modelo avanzado (Opus)" lo releyó (US$ 0,039, 12 s); borrador descartado. |
+| Archivo principal | Migración `0011` (respaldo de base y archivos previo): el oficio real de ADE-2026-2 pasó de C1.1.1.1 a C1.1.1; los anexos de la demo siguen .1, .2. Prueba: principal = código del oficio, cargo .1, segundo principal 409. |
+| Suite completa | **19 aprobadas**; `npm run build` sin errores. |
+
 ## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: destinatario en tres campos y OCR local
 
 | Comprobación | Resultado |

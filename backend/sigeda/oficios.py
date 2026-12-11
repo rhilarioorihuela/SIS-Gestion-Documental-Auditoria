@@ -29,7 +29,11 @@ from .workflow import Access, apply_due, audits, log, row
 
 logger = logging.getLogger("sigeda.oficios")
 
-MODEL = setting("ANTHROPIC_MODEL", "claude-opus-5-5")
+# Modelo normal (económico) y modelo avanzado, que el auditor elige solo para oficios difíciles.
+MODEL = setting("ANTHROPIC_MODEL", "claude-haiku-5-5")
+ADVANCED_MODEL = setting("ANTHROPIC_ADVANCED_MODEL", "claude-opus-5-5")
+# Precio en US$ por millón de tokens (entrada, salida), para mostrar el costo aproximado de cada lectura.
+PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 EFFORT = setting("ANTHROPIC_EFFORT", "medium")
 MAX_PAGES = 40
 MAX_POINTS = 50
@@ -168,7 +172,7 @@ def existing_letters(ctx):
     return list(ctx.db.scalars(query.order_by(m.Correspondence.issued.nulls_last(), m.Correspondence.paper_code).limit(300)))
 
 
-def analyze(ctx, document, path):
+def analyze(ctx, document, path, model=None):
     """Consulta a Claude. Devuelve (propuesta normalizada, origen, uso de tokens)."""
     import anthropic
 
@@ -192,12 +196,13 @@ def analyze(ctx, document, path):
                     "corrígelos solo cuando sean evidentes.)\n\n" + body)
         content = [{"type": "text", "text": f"{context}\n\n<documento nombre=\"{document.name}\">\n{body}\n</documento>"}]
     try:
-        response = claude().beta.messages.create(
-            model=MODEL, max_tokens=16000, system=SYSTEM,
-            betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-            output_config={"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
-            messages=[{"role": "user", "content": content}],
-        )
+        model = model or MODEL
+        params = {"model": model, "max_tokens": 16000, "system": SYSTEM, "messages": [{"role": "user", "content": content}],
+                  "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}}}
+        if model.startswith("claude-haiku"):
+            response = claude().messages.create(**params)  # Haiku no ofrece modelo de respaldo en el servidor
+        else:
+            response = claude().beta.messages.create(**params, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
     except anthropic.AuthenticationError:
         raise AnalysisError("La clave de Anthropic no es válida. Revise la configuración del servidor.") from None
     except anthropic.RateLimitError:
@@ -208,7 +213,7 @@ def analyze(ctx, document, path):
         logger.warning("Anthropic respondió %s (request-id %s)", error.status_code, getattr(error, "request_id", ""))
         raise AnalysisError("El servicio de IA no pudo procesar el documento. Intente nuevamente.") from None
     if response.stop_reason == "refusal":
-        raise AnalysisError("La IA no procesó este documento. Complete los datos manualmente.")
+        raise AnalysisError("La IA no procesó este documento. Pruebe con el modelo avanzado o complete los datos manualmente.")
     if response.stop_reason == "max_tokens":
         raise AnalysisError("El documento es demasiado extenso para analizarlo de una vez. Complete los datos manualmente.")
     text = next((block.text for block in response.content if block.type == "text"), "")
@@ -218,6 +223,9 @@ def analyze(ctx, document, path):
         raise AnalysisError("La respuesta de la IA no tuvo el formato esperado. Intente nuevamente.") from None
     usage = {"input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens,
              "model": response.model, "request_id": response._request_id}
+    price = PRICES.get(model)
+    if price:
+        usage["cost_usd"] = round((usage["input_tokens"] * price[0] + usage["output_tokens"] * price[1]) / 1_000_000, 5)
     return normalize(data, letters), source, usage
 
 
@@ -313,7 +321,7 @@ def draft_view(ctx, draft):
     return result
 
 
-def run_analysis(ctx, draft):
+def run_analysis(ctx, draft, model=None):
     """Llena el borrador con la propuesta de la IA, o lo deja listo para el llenado manual."""
     document = ctx.get(m.Document, draft.document_id)
     proposal = empty_proposal(ctx)
@@ -325,7 +333,7 @@ def run_analysis(ctx, draft):
     version = ctx.db.scalar(ctx.query(m.Version).where(m.Version.document_id == document.id)
                             .order_by(m.Version.number.desc()).limit(1))
     try:
-        result, source, usage = analyze(ctx, document, LocalStorage().path(version.storage_key))
+        result, source, usage = analyze(ctx, document, LocalStorage().path(version.storage_key), model)
     except AnalysisError as error:
         draft.status, draft.source, draft.notes, draft.proposal = "error", "manual", str(error), proposal
         return
@@ -383,9 +391,10 @@ def draft_detail(draft_id: str, ctx: Access):
 
 
 @audits.post("/letter-drafts/{draft_id}/analyze")
-def reanalyze(draft_id: str, ctx: Access):
+def reanalyze(draft_id: str, ctx: Access, advanced: bool = False):
+    """Vuelve a leer el documento; `advanced` usa el modelo más capaz (y más caro) para oficios difíciles."""
     draft = open_draft(ctx, draft_id)
-    run_analysis(ctx, draft)
+    run_analysis(ctx, draft, ADVANCED_MODEL if advanced else MODEL)
     return draft_view(ctx, draft)
 
 
@@ -420,7 +429,7 @@ def accept(draft_id: str, data: s.OutgoingAccept, ctx: Access):
     papers.assign(ctx, letter)
     document = ctx.get(m.Document, draft.document_id)
     occurrence = ctx.add(m.Occurrence, document_id=document.id, letter_id=letter.id, path=document.name)
-    papers.assign_attachment(ctx, occurrence)
+    papers.assign_attachment(ctx, occurrence, main=True)  # el PDF del oficio lleva el código del oficio
     for target in targets:
         ctx.add(m.CorrespondenceLink, source_id=letter.id, target_id=target.id, kind="reitera")
     request = None
