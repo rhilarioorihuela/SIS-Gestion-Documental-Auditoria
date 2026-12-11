@@ -162,6 +162,26 @@ input[type=checkbox] { accent-color: var(--rojo); }
 .login-help { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--borde); text-align: center; font-size: 13px; color: var(--texto-suave); }
 .login-help strong { color: #0b2a5b; }
 .login-panel .demo-accounts { margin-top: 16px; }
+.login-help .link-button { font-weight: 700; font-size: 13px; }
+
+/* Cambio de contraseña (pantalla obligatoria y diálogo) */
+.login-panel .login-icon { margin: 0 auto 14px; width: 56px; height: 56px; border-radius: 50%; color: var(--rojo);
+  background: #fdecec; border: 1px solid #f8cfcf; }
+.login-person { display: grid; gap: 2px; margin: 18px 0 4px; padding: 12px 14px; text-align: center; border-radius: 8px;
+  background: var(--fondo-suave); border: 1px solid var(--borde); border-top: 3px solid var(--azul-cat); }
+.login-person strong { color: var(--titulo-card); font-size: 15px; }
+.login-person span { color: var(--texto-suave); font-size: 13px; }
+.password-form { display: grid; gap: 14px; }
+.password-form .field > span { font-size: 14px; font-weight: 700; color: var(--titulo-card); }
+.password-rules { padding: 12px 14px; border-radius: 8px; background: var(--fondo-suave); border: 1px solid var(--borde);
+  border-left: 4px solid var(--azul-cat); font-size: 13px; color: var(--texto-suave); }
+.password-rules strong { display: block; margin-bottom: 6px; color: var(--titulo-card); }
+.password-rules ul { list-style: disc; padding-left: 18px; display: grid; gap: 3px; }
+.password-rules li::marker { color: var(--rojo); }
+.modal .password-form { padding-top: 4px; }
+
+/* Mensajes informativos con la paleta institucional */
+.message.info { background: #e6eefb; color: #0b3a8c; }
 
 @media (max-width: 900px) {
   .login-shell { grid-template-columns: 1fr; }

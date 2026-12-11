@@ -5,7 +5,7 @@ import { json } from './api';
 import type { PageContext } from './pages';
 import { NewAuditDialog, ROLE_LABELS } from './lifecycle';
 import { DownloadButton } from './repository';
-import { Badge, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, list, nullable, value } from './ui';
+import { Badge, Field, Form, Heading, Message, Modal, PasswordInput, Remote, Table, displayDate, list, nullable, value } from './ui';
 
 const SUMMARY_LABELS: Record<string, string> = {
   comunicaciones_creadas: 'Comunicaciones creadas', recepciones_creadas: 'Recepciones', vinculos_creados: 'Vínculos respuesta → oficio',
@@ -28,11 +28,15 @@ export function ChangePassword({ api, forced, onChanged, close }: {
     }));
     onChanged(result.token, result.user);
   }}>
-    {forced && <Message kind="info" value="Por seguridad, cambie la contraseña temporal antes de continuar." />}
-    <Field label="Contraseña actual"><input name="current" type="password" autoComplete="current-password" required /></Field>
-    <Field label="Nueva contraseña"><input name="new" type="password" autoComplete="new-password" required minLength={12} maxLength={128} /></Field>
-    <Field label="Confirmar nueva contraseña"><input name="confirm" type="password" autoComplete="new-password" required minLength={12} maxLength={128} /></Field>
-    <p className="muted">Mínimo 12 caracteres con al menos tres tipos: minúsculas, mayúsculas, números o símbolos. No incluya su nombre ni su correo.</p>
+    <div className="password-form">
+      <Field label={forced ? 'Contraseña temporal' : 'Contraseña actual'}><PasswordInput name="current" autoComplete="current-password" required /></Field>
+      <Field label="Nueva contraseña"><PasswordInput name="new" autoComplete="new-password" required minLength={12} maxLength={128} /></Field>
+      <Field label="Confirmar nueva contraseña"><PasswordInput name="confirm" autoComplete="new-password" required minLength={12} maxLength={128} /></Field>
+      <div className="password-rules"><strong>Requisitos de la nueva contraseña</strong>
+        <ul><li>Mínimo 12 caracteres.</li>
+          <li>Al menos tres tipos: minúsculas, mayúsculas, números o símbolos.</li>
+          <li>No debe incluir su nombre ni su correo.</li></ul></div>
+    </div>
   </Form>;
 }
 

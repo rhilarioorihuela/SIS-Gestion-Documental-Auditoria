@@ -1,6 +1,6 @@
-import { AlertCircle, ChevronLeft, ChevronRight, Inbox, X } from 'lucide-react';
+import { AlertCircle, ChevronLeft, ChevronRight, Eye, EyeOff, Inbox, Lock, X } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent, InputHTMLAttributes, ReactNode } from 'react';
 import type { Client, Letter } from './api';
 
 export const dates = new Intl.DateTimeFormat('es-PE', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'America/Lima' });
@@ -139,6 +139,16 @@ export function Form({ children, onSave, close, label = 'Guardar' }: {
 
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="field"><span>{label}</span>{children}</label>;
+}
+
+/** Campo de contraseña con candado y botón para mostrarla u ocultarla, igual al del inicio de sesión. */
+export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [reveal, setReveal] = useState(false);
+  const label = reveal ? 'Ocultar contraseña' : 'Mostrar contraseña';
+  return <span className="icon-input"><Lock size={18} />
+    <input {...props} type={reveal ? 'text' : 'password'} />
+    <button type="button" className="reveal" aria-label={label} title={label}
+      onClick={(event) => { event.preventDefault(); setReveal(!reveal); }}>{reveal ? <EyeOff size={18} /> : <Eye size={18} />}</button></span>;
 }
 
 export const value = (form: FormData, field: string) => String(form.get(field) ?? '').trim();

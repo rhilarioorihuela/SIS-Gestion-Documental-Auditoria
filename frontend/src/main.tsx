@@ -2,7 +2,7 @@ import './style.css';
 import './theme-cgr.css';
 import {
   Archive, ArrowDownLeft, ArrowRight, Building2, ChevronDown, ChevronRight, ClipboardList, Database, FileUp, FolderTree,
-  Eye, EyeOff, KeyRound, LayoutDashboard, Lock, LogOut, Mail, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
+  KeyRound, LayoutDashboard, LogOut, Mail, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,7 +14,7 @@ import {
   AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
   RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
 } from './pages';
-import { Field, Form, Heading, Message, Modal, value } from './ui';
+import { Field, Form, Heading, Message, Modal, PasswordInput, value } from './ui';
 
 const modules = [
   { group: 'General', items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { key: 'auditorias', label: 'Auditorías', icon: Building2 }, { key: 'ficha', label: 'Ficha y etapas', icon: Milestone }] },
@@ -53,6 +53,14 @@ function LogoSlot({ variant = '' }: { variant?: string }) {
 
 const adminModule = { key: 'usuarios', label: 'Usuarios', icon: Users };
 
+/** Panel rojo institucional de las pantallas de acceso (inicio de sesión y cambio obligatorio de contraseña). */
+function LoginSide({ health }: { health?: Health }) {
+  return <section className="login-side"><LogoSlot variant="-blanco" />
+    <div className="login-mark"><div className="brand-icon"><ShieldCheck size={32} strokeWidth={1.7} /></div>
+      <div><strong>SADE</strong><span>Sistema de Auditoría de Desempeño</span></div></div>
+    <div className="login-bottom">{health?.demo ? 'Entorno de demostración · datos sintéticos' : `Versión ${health?.version || ''} · Uso exclusivo de la comisión`}</div></section>;
+}
+
 function Login({ onLogin, health }: { onLogin: (token: string, user: User) => void; health?: Health }) {
   const demo = health?.demo ?? false;
   const [email, setEmail] = useState('');
@@ -64,22 +72,15 @@ function Login({ onLogin, health }: { onLogin: (token: string, user: User) => vo
     onLogin(response.token, response.user);
   };
   function selectDemo(address: string) { setEmail(address); setPassword('SigedaDemo2026!'); }
-  const [reveal, setReveal] = useState(false);
   return <main className="login-shell">
-    <section className="login-side"><LogoSlot variant="-blanco" />
-      <div className="login-mark"><div className="brand-icon"><ShieldCheck size={32} strokeWidth={1.7} /></div>
-        <div><strong>SADE</strong><span>Sistema de Auditoría de Desempeño</span></div></div>
-      <div className="login-bottom">{demo ? 'Entorno de demostración · datos sintéticos' : `Versión ${health?.version || ''} · Uso exclusivo de la comisión`}</div></section>
+    <LoginSide health={health} />
     <section className="login-content"><div className="login-panel">
       <h2>Iniciar sesión</h2>
       <p>{demo ? 'Ingrese con una cuenta de demostración para acceder a su auditoría.' : 'Ingrese con la cuenta asignada por la administración del sistema.'}</p>
       <Form onSave={authenticate} label="Ingresar">
         <Field label="Correo electrónico"><span className="icon-input"><Mail size={18} />
           <input name="email" type="email" autoComplete="username" required placeholder={demo ? 'nombre@sigeda.demo' : 'nombre@entidad.gob.pe'} value={email} onChange={(event) => setEmail(event.target.value)} /></span></Field>
-        <Field label="Contraseña"><span className="icon-input"><Lock size={18} />
-          <input name="password" type={reveal ? 'text' : 'password'} autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
-          <button type="button" className="reveal" aria-label={reveal ? 'Ocultar contraseña' : 'Mostrar contraseña'} title={reveal ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-            onClick={(event) => { event.preventDefault(); setReveal(!reveal); }}>{reveal ? <EyeOff size={18} /> : <Eye size={18} />}</button></span></Field>
+        <Field label="Contraseña"><PasswordInput name="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
       </Form>
       {demo && <div className="demo-accounts"><strong>Cuentas de prueba</strong>
         <button onClick={() => selectDemo('jefe@sigeda.demo')}><span>Jefa de comisión <small>Auditoría de demostración</small></span><ArrowRight size={16} /></button>
@@ -142,12 +143,14 @@ function App() {
     sessionStorage.setItem('sigeda.session', next); setToken(next); setUser(person); location.hash = '/dashboard';
   }} />;
   if (user?.must_change_password) return <main className="login-shell">
-    <section className="login-brand"><Brand /><div className="login-intro"><h1>Cambio de contraseña obligatorio</h1>
-      <p>La contraseña asignada es temporal. Defina una contraseña personal para acceder a SADE.</p></div></section>
+    <LoginSide health={health} />
     <section className="login-content"><div className="login-panel">
-      <div className="login-icon"><KeyRound size={27} /></div><h2>{user.name}</h2><p>{user.email}</p>
+      <div className="login-icon"><KeyRound size={26} /></div>
+      <h2>Cambio de contraseña</h2>
+      <p>La contraseña asignada es temporal. Por seguridad, defina una contraseña personal antes de continuar.</p>
+      <div className="login-person"><strong>{user.name}</strong><span>{user.email}</span></div>
       <ChangePassword api={api} forced onChanged={replaceSession} />
-      <button className="link-button" onClick={logout}>Cerrar sesión</button>
+      <p className="login-help"><button className="link-button" onClick={logout}>Cerrar sesión</button> y volver al inicio.</p>
     </div></section>
   </main>;
   const workable = audits.filter((entry) => entry.role);
