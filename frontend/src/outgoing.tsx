@@ -1,16 +1,17 @@
-import { FileText, Loader2, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
+import { ExternalLink, FileText, Loader2, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
 
 const modelLabel = (model: string) => model.includes('opus') ? 'Claude Opus (modelo avanzado)'
   : model.includes('haiku') ? 'Claude Haiku (modelo económico)' : model.includes('sonnet') ? 'Claude Sonnet' : model;
 import { useState } from 'react';
-import type { Client, LetterDraft, LetterType, OutgoingPoint, OutgoingProposal } from './api';
+import type { Client, FileFetcher, LetterDraft, LetterType, OutgoingPoint, OutgoingProposal } from './api';
 import { json } from './api';
 import { CHANNELS, Field, Message, Modal, displayDate } from './ui';
+import { openInNewTab } from './viewer';
 
 export const LETTER_TYPES: Record<LetterType, string> = {
   requerimiento: 'Requerimiento de información', ampliacion: 'Ampliación de plazo', comunicacion: 'Comunicación o coordinación',
 };
-const KINDS = ['Oficio', 'Correo', 'Hoja informativa', 'Informe', 'Otro'];
+export const KINDS = ['Oficio', 'Correo', 'Hoja informativa', 'Informe', 'Otro'];
 const SUMMARY = 50;
 
 export interface EmittedOption { id: string; label: string }
@@ -35,8 +36,8 @@ export function PendingDrafts({ drafts, open }: { drafts: LetterDraft[]; open: (
 }
 
 /** Nuevo oficio emitido: subir el PDF, revisar la propuesta (IA o manual) y aceptar el registro. */
-export function OutgoingDialog({ api, base, ai, emitted, initial, close, onDone }: {
-  api: Client; base: string; ai: boolean; emitted: EmittedOption[]; initial?: LetterDraft;
+export function OutgoingDialog({ api, base, fetchFile, ai, emitted, initial, close, onDone }: {
+  api: Client; base: string; fetchFile: FileFetcher; ai: boolean; emitted: EmittedOption[]; initial?: LetterDraft;
   close: () => void; onDone: (message: string) => void;
 }) {
   const [draft, setDraft] = useState<LetterDraft | undefined>(initial);
@@ -49,10 +50,10 @@ export function OutgoingDialog({ api, base, ai, emitted, initial, close, onDone 
       setDraft(await api<LetterDraft>(`${base}/letter-drafts`, { method: 'POST', body }));
     } catch (reason) { setError((reason as Error).message); } finally { setBusy(''); }
   }
-  return <Modal wide title={draft ? 'Revisar y registrar oficio emitido' : 'Nuevo oficio emitido'} close={close}>
+  return <Modal size="wide" title={draft ? 'Revisar y registrar oficio emitido' : 'Nuevo oficio emitido'} close={close}>
     {busy ? <div className="modal-body analyzing"><Loader2 className="spin" size={28} /><strong>{busy}</strong>
       <span className="muted">No cierre esta ventana.</span></div>
-      : draft ? <Review key={draft.id} api={api} base={base} ai={ai} emitted={emitted} draft={draft} setDraft={setDraft} setBusy={setBusy}
+      : draft ? <Review key={draft.id} api={api} base={base} fetchFile={fetchFile} ai={ai} emitted={emitted} draft={draft} setDraft={setDraft} setBusy={setBusy}
         close={close} onDone={onDone} />
         : <div className="modal-body upload-step">
           {error && <Message value={error} />}
@@ -65,8 +66,8 @@ export function OutgoingDialog({ api, base, ai, emitted, initial, close, onDone 
   </Modal>;
 }
 
-function Review({ api, base, ai, emitted, draft, setDraft, setBusy, close, onDone }: {
-  api: Client; base: string; ai: boolean; emitted: EmittedOption[]; draft: LetterDraft; setDraft: (draft: LetterDraft) => void;
+function Review({ api, base, fetchFile, ai, emitted, draft, setDraft, setBusy, close, onDone }: {
+  api: Client; base: string; fetchFile: FileFetcher; ai: boolean; emitted: EmittedOption[]; draft: LetterDraft; setDraft: (draft: LetterDraft) => void;
   setBusy: (value: string) => void; close: () => void; onDone: (message: string) => void;
 }) {
   const proposal: OutgoingProposal = draft.proposal;
@@ -120,7 +121,10 @@ function Review({ api, base, ai, emitted, draft, setDraft, setBusy, close, onDon
   const sourceText = draft.source === 'texto' ? 'a partir del texto del PDF' : draft.source === 'ocr' ? 'a partir del texto reconocido por OCR (PDF escaneado)' : draft.source === 'imagen' ? 'leyendo las imágenes del PDF escaneado' : '';
   return <form className="outgoing-review" onSubmit={(event) => { event.preventDefault(); accept(); }}>
     <div className="modal-body">
-      <div className="draft-file"><FileText size={18} /><strong>{draft.document.name}</strong></div>
+      <div className="draft-file"><FileText size={18} /><strong>{draft.document.name}</strong>
+        <button type="button" className="button secondary compact" title="Ábralo al lado para comparar con los datos propuestos"
+          onClick={() => openInNewTab(fetchFile, base, draft.document.id).catch((reason: Error) => setError(reason.message))}>
+          <ExternalLink size={15} />Ver PDF en pestaña nueva</button></div>
       {draft.source !== 'manual' && <div className="ai-banner"><Sparkles size={18} /><div><strong>Propuesta de la IA {sourceText}</strong>
         <span>Revise cada campo y corrija lo necesario. El oficio se registra solo cuando usted acepta.</span></div></div>}
       {draft.notes && <Message kind={draft.status === 'error' ? 'error' : 'info'} value={draft.notes} />}

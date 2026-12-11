@@ -84,8 +84,14 @@ def document_details(document_id: str, ctx: Access):
             "occurrences": listing(ctx, m.Occurrence, m.Occurrence.document_id == document_id)}
 
 
+# Formatos que el navegador muestra sin ejecutar código. HTML, SVG y otros se descargan, nunca se abren en el sistema.
+PREVIEWABLE = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+               ".gif": "image/gif", ".webp": "image/webp", ".txt": "text/plain; charset=utf-8"}
+
+
 @audits.get("/documents/{document_id}/source")
-def source(document_id: str, ctx: Access, version_id: str | None = None):
+def source(document_id: str, ctx: Access, version_id: str | None = None, inline: bool = False):
+    """Archivo original. Con inline=true se entrega para verlo en el visor (solo formatos seguros)."""
     document = ctx.get(m.Document, document_id)
     versions = ctx.query(m.Version).where(m.Version.document_id == document_id).order_by(m.Version.number.desc())
     if version_id:
@@ -98,8 +104,14 @@ def source(document_id: str, ctx: Access, version_id: str | None = None):
     path = LocalStorage().path(version.storage_key)
     if not path.is_file():
         raise HTTPException(404, "El archivo original no está disponible.")
-    return FileResponse(path, media_type="application/octet-stream", filename=document.name,
-                        headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if inline:
+        media_type = PREVIEWABLE.get(Path(document.name).suffix.lower())
+        if media_type is None:
+            raise HTTPException(415, "Este tipo de archivo no se puede ver en el sistema. Descárguelo para abrirlo.")
+        return FileResponse(path, media_type=media_type, filename=document.name, content_disposition_type="inline",
+                            headers=headers)
+    return FileResponse(path, media_type="application/octet-stream", filename=document.name, headers=headers)
 
 
 @audits.get("/jobs")

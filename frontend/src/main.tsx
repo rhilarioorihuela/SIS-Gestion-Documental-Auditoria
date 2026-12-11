@@ -6,14 +6,14 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { client, downloader, json } from './api';
+import { client, downloader, fileFetcher, json } from './api';
 import type { Audit, Health, User } from './api';
 import { DashboardPage } from './dashboard';
 import { HolidaysPage } from './holidays';
 import { AuditSheetPage, ROLE_LABELS } from './lifecycle';
 import {
   AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
-  RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
+  LetterSheetPage, RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
 } from './pages';
 import { Field, Form, Heading, Message, Modal, PasswordInput, value } from './ui';
 
@@ -118,7 +118,8 @@ function App() {
   useEffect(() => {
     client('', () => {})<Health>('/health').then(setHealth).catch(() => undefined);
   }, []);
-  const download = useMemo(() => downloader(token, signOut), [token, signOut]);
+  const fetchFile = useMemo(() => fileFetcher(token, signOut), [token, signOut]);
+  const download = useMemo(() => downloader(fetchFile), [fetchFile]);
   const refreshAudits = useCallback(async () => {
     const entries = await api<Audit[]>('/audits');
     setAudits(entries); setAuditError('');
@@ -162,7 +163,7 @@ function App() {
     ? { ...group, items: [...group.items, adminModule] } : group) : visible;
   const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
   const base = `/audits/${audit?.id}`;
-  const pageProps = { api, base, download, detail: current.detail, audit };
+  const pageProps = { api, base, download, fetchFile, detail: current.detail, audit };
   let content;
   if (current.page === 'auditorias') content = <AuditsPage api={api} audits={audits} refreshAudits={refreshAudits} selectAudit={selectAudit} user={user} />;
   else if (current.page === 'ficha' && (current.detail || audit)) content = <AuditSheetPage api={api} key={current.detail || audit?.id}
@@ -173,8 +174,9 @@ function App() {
     <Message kind={auditError ? 'error' : 'info'} value={auditError || (user ? 'Cree o seleccione una auditoría para comenzar.' : 'Cargando auditorías…')} /></>;
   else {
     switch (current.page) {
-      case 'emitida': content = <CorrespondencePage {...pageProps} key={`${base}-emitida`} direction="emitida" />; break;
-      case 'recibida': content = <CorrespondencePage {...pageProps} key={`${base}-recibida`} direction="recibida" />; break;
+      case 'emitida': case 'recibida': content = current.detail
+        ? <LetterSheetPage {...pageProps} key={`${base}-${current.detail}`} direction={current.page as 'emitida' | 'recibida'} />
+        : <CorrespondencePage {...pageProps} key={`${base}-${current.page}`} direction={current.page as 'emitida' | 'recibida'} />; break;
       case 'papeles': content = <WorkPapersPage {...pageProps} key={base} />; break;
       case 'requerimientos': content = <RequestsPage {...pageProps} key={`${base}-${current.detail || ''}`} />; break;
       case 'matriz': content = <MatrixPage {...pageProps} key={base} />; break;

@@ -1,8 +1,11 @@
-import type { Audit, Client, Downloader } from './api';
+import type { Audit, Client, Downloader, FileFetcher } from './api';
 
-export interface PageContext { api: Client; base: string; download: Downloader; detail?: string; audit?: Audit }
+export interface PageContext {
+  api: Client; base: string; download: Downloader; fetchFile: FileFetcher; detail?: string; audit?: Audit;
+}
 
 export { AuditsPage, ChangePassword, ImportsPage, SettingsPage, UsersPage } from './admin';
 export { JobsPage, RepositoryPage, SearchPage } from './repository';
 export { CorrespondencePage, MatrixPage, RequestsPage } from './correspondence';
+export { LetterSheetPage } from './letter';
 export { WorkPapersPage } from './workpapers';

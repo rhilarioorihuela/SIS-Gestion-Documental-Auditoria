@@ -88,7 +88,9 @@ export function Table({ headings, rows, pageSize = 10, empty }: {
   </>;
 }
 
-export function Modal({ title, children, close, wide }: { title: string; children: ReactNode; close: () => void; wide?: boolean }) {
+export function Modal({ title, children, close, size }: {
+  title: string; children: ReactNode; close: () => void; size?: 'wide' | 'viewer';
+}) {
   const id = useId();
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -111,7 +113,7 @@ export function Modal({ title, children, close, wide }: { title: string; childre
     return () => { window.removeEventListener('keydown', key); previous?.focus(); };
   }, [close, id]);
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <section id={id} className={wide ? 'modal modal-wide' : 'modal'} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
+    <section id={id} className={size ? `modal modal-${size}` : 'modal'} role="dialog" aria-modal="true" aria-labelledby={`${id}-title`}>
       <header><h2 id={`${id}-title`}>{title}</h2><button className="icon-button" onClick={close} aria-label="Cerrar"><X size={20} /></button></header>
       {children}
     </section>
@@ -185,4 +187,10 @@ export function Channel({ initial, name = 'channel' }: { initial?: string; name?
   return <select name={name} defaultValue={initial || CHANNELS[0]}>{[...new Set([...(initial ? [initial] : []), ...CHANNELS])].map((channel) =>
     <option key={channel}>{channel}</option>
   )}</select>;
+}
+
+/** Motivo obligatorio de una corrección o anulación: queda en el historial con el valor anterior y el nuevo. */
+export function ReasonField({ label = 'Motivo de la corrección' }: { label?: string }) {
+  return <Field label={label}><textarea name="reason" required minLength={5} maxLength={1000} rows={2}
+    placeholder="Ej. Error material en la fecha del documento" /></Field>;
 }

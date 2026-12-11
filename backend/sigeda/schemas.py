@@ -171,8 +171,37 @@ class LetterInput(Input):
     comment: str = Field(default="", max_length=12000)
 
 
+# Motivo obligatorio de toda anulación o corrección: queda en la bitácora de la auditoría.
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+Optional250 = Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None
+
+
 class AnnulInput(Input):
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
+    reason: Reason
+
+
+class LetterCorrection(Input):
+    """Corrección de errores materiales de una comunicación. El código C no se corrige: es automático."""
+
+    kind: Annotated[Code, Field(max_length=60)]
+    number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    issued: date | None = None
+    entity: Short
+    recipient_name: Optional250 = None
+    recipient_role: Optional250 = None
+    unit: Optional250 = None
+    reference: Optional250 = None
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
+    comment: str = Field(default="", max_length=12000)
+    letter_type: Literal["requerimiento", "ampliacion", "comunicacion"] | None = None
+    reiterates: list[UUID] | None = Field(default=None, max_length=20)  # None: no se modifican
+    reason: Reason
+
+    @model_validator(mode="after")
+    def blank_is_empty(self):
+        for name in ("number", "recipient_name", "recipient_role", "unit", "reference"):
+            setattr(self, name, getattr(self, name) or None)
+        return self
 
 
 class DeadlineInput(Input):
@@ -196,8 +225,13 @@ class ImportProposal(Input):
 class ItemInput(Input):
     numeral: Annotated[Code, Field(max_length=40)]
     text: Long
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] | None = None  # resumen
     parent_id: UUID | None = None
     requirements: list[Long] = Field(default_factory=list, max_length=60)
+
+
+class ItemEdit(ItemInput):
+    reason: Reason
 
 
 class NotificationInput(Input):

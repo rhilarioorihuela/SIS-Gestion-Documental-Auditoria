@@ -60,7 +60,8 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
   datos demo con una sola auditoría (ADE-<año>-1), feriados compartidos, oficio emitido con IA (Claude propone,
   el auditor acepta; entidad, nombre y cargo del destinatario), OCR local con Tesseract para escaneados y supervisor con
   facultades de jefe; archivo principal con el código del oficio (C1.1.1) y adjuntos .1, .2. Lectura con Haiku 5.5 y
-  botón para releer con Opus 5.5. Migraciones hasta `0011`.
+  botón para releer con Opus 5.5. Ficha del oficio con corrección de errores materiales (motivo obligatorio, historial) y visor de PDF.
+  Migraciones hasta `0011`.
 - Claude: clave `ANTHROPIC_API_KEY` solo en el entorno local (fuera de Git). Tesseract instalado por usuario en
   `%LOCALAPPDATA%\Programs\Tesseract-OCR` con `spa.traineddata`.
 - Entrega 3 (siguiente): reiterativos con estado por punto en la cadena, respuestas que valen para original y reiterativos,

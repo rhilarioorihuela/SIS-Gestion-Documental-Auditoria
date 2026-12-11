@@ -1,10 +1,11 @@
-import { ArrowLeft, Download, FileText, FileUp, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, Download, Eye, FileText, FileUp, RefreshCw, Search } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import type { DocumentDetail, DocumentRecord, Downloader, Job, SearchResult, Settings } from './api';
 import { json } from './api';
 import type { PageContext } from './pages';
 import { Badge, Empty, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, canWrite } from './ui';
+import { DocumentViewer, canPreview } from './viewer';
 
 export function DownloadButton({ download, path, filename, label, icon: Icon = Download }: {
   download: Downloader; path: string; filename: string; label: string; icon?: LucideIcon;
@@ -46,15 +47,20 @@ export function UploadDialog({ api, base, close, onUploaded, letter, receipt, de
 }
 
 export function RepositoryPage(props: PageContext) {
-  const { api, base, detail, download } = props;
+  const { api, base, detail, download, fetchFile } = props;
   const [upload, setUpload] = useState(false);
+  const [viewing, setViewing] = useState(false);
+  const closeViewer = useCallback(() => setViewing(false), []);
   const [filter, setFilter] = useState('');
   const [group, setGroup] = useState('');
   const close = useCallback(() => setUpload(false), []);
   if (detail) return <Remote<DocumentDetail> api={api} path={`${base}/documents/${detail}`}>{(document, refresh) => <>
     <a className="back-link" href="#/repositorio"><ArrowLeft size={15} />Repositorio documental</a>
     <Heading title={document.name} subtitle={document.group}
-      actions={<DownloadButton download={download} path={`${base}/documents/${document.id}/source`} filename={document.name} label="Descargar original" />} />
+      actions={<>{document.status !== 'historico' && canPreview(document.name)
+        && <button className="button secondary" onClick={() => setViewing(true)}><Eye size={17} />Ver documento</button>}
+        <DownloadButton download={download} path={`${base}/documents/${document.id}/source`} filename={document.name} label="Descargar original" /></>} />
+    {viewing && <DocumentViewer fetchFile={fetchFile} base={base} file={{ documentId: document.id, name: document.name, code: document.code }} close={closeViewer} />}
     {document.origin === 'historico' && document.status === 'historico' && <Message kind="info"
       value="Registro importado del índice histórico. El original no se ha cargado: al cargar un archivo con el mismo SHA-256 se concilia automáticamente." />}
     <section className="card detail-card document-meta"><h2>Identidad y procedencia</h2><dl>

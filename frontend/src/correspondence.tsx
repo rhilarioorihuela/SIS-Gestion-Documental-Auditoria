@@ -7,8 +7,11 @@ import { json } from './api';
 import type { PageContext } from './pages';
 import { UploadDialog, DownloadButton } from './repository';
 import { OutgoingDialog, PendingDrafts } from './outgoing';
+import { ItemDialog, RemoveItemDialog } from './items';
+import { DocumentViewer, canPreview } from './viewer';
+import type { ViewableFile } from './viewer';
 import {
-  Badge, Channel, Empty, Field, Form, Heading, LetterFields, Message, Modal, Remote, Table,
+  Badge, Channel, Empty, Field, Form, Heading, LetterFields, Message, Modal, ReasonField, Remote, Table,
   displayDate, letterData, letterTitle, list, nullable, value, canWrite } from './ui';
 
 function Filter({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
@@ -41,6 +44,8 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
   const [outgoing, setOutgoing] = useState<LetterDraft | 'new'>();
   const [draftsVersion, setDraftsVersion] = useState(0);
   const [notice, setNotice] = useState('');
+  const [viewing, setViewing] = useState<ViewableFile>();
+  const closeViewer = useCallback(() => setViewing(undefined), []);
   const closeOutgoing = useCallback(() => { setOutgoing(undefined); setDraftsVersion((value) => value + 1); }, []);
   const dismiss = useCallback(() => { setNewLetter(false); setReceive(undefined); setAttach(undefined); setRequestFrom(undefined); setAnnul(undefined); }, []);
   const incoming = direction === 'recibida';
@@ -55,7 +60,7 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
     {notice && <Message kind="info" value={notice} />}
     {!incoming && !readOnly && <Remote<DraftList> api={api} path={`${base}/letter-drafts?v=${draftsVersion}`}>{(drafts) => <>
       <PendingDrafts drafts={drafts.items} open={setOutgoing} />
-      {outgoing && <OutgoingDialog api={api} base={base} ai={drafts.ai} initial={outgoing === 'new' ? undefined : outgoing} close={closeOutgoing}
+      {outgoing && <OutgoingDialog api={api} base={base} fetchFile={props.fetchFile} ai={drafts.ai} initial={outgoing === 'new' ? undefined : outgoing} close={closeOutgoing}
         emitted={data.filter((entry) => !entry.annulled).map((entry) => ({ id: entry.id, label: `${entry.paper_code || ''} · ${letterTitle(entry)} · ${entry.subject}` }))}
         onDone={(message) => { setNotice(message); closeOutgoing(); refresh(); }} />}
     </>}</Remote>}
@@ -68,8 +73,8 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
           && JSON.stringify([entry.paper_code, entry.annulled_code, entry.number, entry.subject, entry.receipts]).toLowerCase().includes(query.toLowerCase()))
           .map((entry) => [
             entry.annulled ? <div className="stack-sm"><s>{entry.annulled_code}</s><Badge value="anulada" /><span className="muted">{entry.annulled_reason}</span></div>
-              : <strong className="mono">{entry.paper_code || '—'}</strong>,
-            <div className="stack-sm"><strong>{letterTitle(entry)}</strong>{entry.legacy_paper_code && entry.legacy_paper_code !== entry.paper_code
+              : <a className="table-title mono" href={`#/${direction}/${entry.id}`} title="Ver ficha">{entry.paper_code || '—'}</a>,
+            <div className="stack-sm"><a className="table-title" href={`#/${direction}/${entry.id}`} title="Ver ficha">{letterTitle(entry)}</a>{entry.legacy_paper_code && entry.legacy_paper_code !== entry.paper_code
               && <span className="muted">Código original: {entry.legacy_paper_code}</span>}</div>,
             entry.subject, displayDate(entry.issued),
             ...(incoming ? [<div className="stack-sm">{entry.receipts?.length ? entry.receipts.map((receipt) => <span key={receipt.id}>
@@ -77,7 +82,10 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
               {!readOnly && !entry.annulled && <button className="link-button small-link" onClick={() => setAttach({ letter: entry, receipt })}>Adjuntar a esta recepción</button>}
             </span>) : '—'}</div>] : []),
             <div className="stack-sm">{entry.files?.length ? entry.files.map((file) => <span key={file.id}>
-              <a href={`#/repositorio/${file.document_id}`}><span className="mono">{file.paper_code}</span> · {file.name}</a>
+              {canPreview(file.name)
+                ? <button className="link-button file-link" title="Ver el documento" onClick={() => setViewing({ documentId: file.document_id, name: file.name, code: file.paper_code })}>
+                  <span className="mono">{file.paper_code}</span> · {file.name}</button>
+                : <a href={`#/repositorio/${file.document_id}`}><span className="mono">{file.paper_code}</span> · {file.name}</a>}
               {!readOnly && <button className="link-button small-link" onClick={async () => {
                 if (!confirm(`¿Retirar ${file.paper_code}? Su código quedará libre para el siguiente archivo.`)) return;
                 setError('');
@@ -95,7 +103,7 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
       await api(`${base}/correspondence/${annul.id}/annul`, json('POST', { reason: value(form, 'reason') })); dismiss(); refresh();
     }}>
       <Message kind="info" value={`El registro se conserva como anulado y el código ${annul.paper_code} queda libre: lo tomará el siguiente documento ${incoming ? 'recibido' : 'emitido'} de la misma parte.`} />
-      <Field label="Motivo de la anulación"><textarea name="reason" required minLength={5} maxLength={1000} rows={3} /></Field>
+      <ReasonField label="Motivo de la anulación" />
     </Form></Modal>}
     {newLetter && <Modal title={incoming ? 'Registrar respuesta' : 'Nueva comunicación emitida'} close={dismiss}>
       {incoming ? <Remote<RequestRecord[]> api={api} path={`${base}/requests`}>{(requests) => <Form close={dismiss} onSave={async (form) => {
@@ -124,6 +132,7 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
     }}><ReceiptFields /></Form></Modal>}
     {attach && <UploadDialog {...props} close={dismiss} onUploaded={refresh} letter={attach.letter.id}
       receipt={attach.receipt?.id} defaultGroup={incoming ? '03_RESPUESTAS_ENTIDAD' : '02_REQUERIMIENTOS_INFORMACION'} />}
+    {viewing && <DocumentViewer fetchFile={props.fetchFile} base={base} file={viewing} close={closeViewer} />}
   </>}</Remote>;
 }
 
@@ -160,15 +169,17 @@ export function RequestsPage(props: PageContext) {
 function RequestDetail(props: PageContext & { record: RequestRecord; refresh: () => void }) {
   const { api, base, record, refresh } = props;
   const readOnly = !canWrite(props.audit);
-  const [mode, setMode] = useState<'item' | 'notification' | 'extension' | 'attach'>();
+  const [mode, setMode] = useState<'item' | 'remove' | 'notification' | 'extension' | 'attach'>();
   const [edit, setEdit] = useState<Item>();
   const close = useCallback(() => { setMode(undefined); setEdit(undefined); }, []);
   const saved = () => { close(); refresh(); };
   return <>
     <a className="back-link" href="#/requerimientos"><ArrowLeft size={15} />Requerimientos</a>
-    <Heading title={`${record.letter.paper_code ? `${record.letter.paper_code} · ` : ''}${letterTitle(record.letter)}`} subtitle={record.letter.subject} actions={canWrite(props.audit) && <>
+    <Heading title={`${record.letter.paper_code ? `${record.letter.paper_code} · ` : ''}${letterTitle(record.letter)}`} subtitle={record.letter.subject} actions={<>
+      <a className="button secondary" href={`#/${record.letter.direction}/${record.letter.id}`}>Ver ficha del oficio</a>
+      {canWrite(props.audit) && <>
       <button className="button secondary" onClick={() => setMode('attach')}><FileUp size={17} />Adjuntar oficio o cargo</button>
-      <button className="button primary" onClick={() => setMode('item')}><ListPlus size={18} />Agregar numeral</button></>} />
+      <button className="button primary" onClick={() => setMode('item')}><ListPlus size={18} />Agregar numeral</button></>}</>} />
     <div className="detail-grid">
       <section className="card detail-card"><h2>Cargo y plazo</h2><dl>
         <div><dt>Entidad notificada</dt><dd>{record.letter.entity || '—'}</dd></div>
@@ -182,7 +193,7 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
         <button className="button secondary compact" onClick={() => setMode('extension')}>Registrar ampliación</button></div>}
       </section>
       <section className="card detail-card"><h2>Respuestas y ampliaciones</h2>
-        {record.responses?.length ? <ul className="detail-list">{record.responses.map((letter) => <li key={letter.id}><a href="#/recibida">{letterTitle(letter)}</a><span>{letter.subject}</span>
+        {record.responses?.length ? <ul className="detail-list">{record.responses.map((letter) => <li key={letter.id}><a href={`#/recibida/${letter.id}`}>{letterTitle(letter)}</a><span>{letter.subject}</span>
           {letter.receipts?.map((receipt) => <span className="small-link" key={receipt.id}>{displayDate(receipt.received)} · {receipt.channel}
             {receipt.late && ' · Fuera del plazo vigente'}</span>)}</li>)}</ul>
           : <p className="muted">No se han vinculado respuestas.</p>}
@@ -192,20 +203,13 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
     <section className="card"><header className="card-header"><div><h2>Numerales solicitados</h2><p>Texto literal y componentes documentales</p></div><a className="button secondary compact" href="#/matriz">Abrir matriz</a></header>
       <Table headings={['Numeral', 'Texto solicitado', 'Componentes', 'Acción']} rows={(record.items || []).map((item) => [
         <strong>{item.parent_id ? '↳ ' : ''}{item.numeral}</strong>, item.text, item.requirements.join(' · ') || '—',
-        readOnly ? '—' : <button className="link-button" onClick={() => { setEdit(item); setMode('item'); }}>Editar</button>,
+        readOnly ? '—' : <div className="actions"><button className="link-button" onClick={() => { setEdit(item); setMode('item'); }}>Corregir</button>
+          <button className="link-button danger-text" onClick={() => { setEdit(item); setMode('remove'); }}>Quitar</button></div>,
       ])} />
     </section>
     {mode === 'attach' && <UploadDialog {...props} close={close} onUploaded={refresh} letter={record.letter.id} defaultGroup="02_REQUERIMIENTOS_INFORMACION" />}
-    {mode === 'item' && <Modal title={edit ? 'Editar numeral' : 'Agregar numeral'} close={close}><Form close={close} onSave={async (form) => {
-      const target = edit ? `${base}/request-items/${edit.id}` : `${base}/requests/${record.id}/items`;
-      await api(target, json(edit ? 'PUT' : 'POST', { numeral: value(form, 'numeral'), text: value(form, 'text'), parent_id: nullable(form, 'parent_id'), requirements: list(form, 'requirements') }));
-      saved();
-    }}>
-      <div className="form-grid"><Field label="Numeral literal"><input name="numeral" required maxLength={40} defaultValue={edit?.numeral} placeholder="Ej. 1.2" /></Field>
-        <Field label="Numeral superior"><select name="parent_id" defaultValue={edit?.parent_id || ''}><option value="">Ninguno</option>{(record.items || []).filter((item) => item.id !== edit?.id).map((item) => <option key={item.id} value={item.id}>{item.numeral}</option>)}</select></Field></div>
-      <Field label="Texto literal del oficio"><textarea name="text" required rows={4} defaultValue={edit?.text} /></Field>
-      <Field label="Componentes solicitados (uno por línea)"><textarea name="requirements" rows={3} defaultValue={edit?.requirements.join('\n')} /></Field>
-    </Form></Modal>}
+    {mode === 'item' && <ItemDialog api={api} base={base} requestId={record.id} items={record.items || []} edit={edit} close={close} onSaved={saved} />}
+    {mode === 'remove' && edit && <RemoveItemDialog api={api} base={base} item={edit} close={close} onSaved={saved} />}
     {mode === 'notification' && <Modal title="Registrar cargo de notificación" close={close}><Remote<DocumentRecord[]> api={api} path={`${base}/documents`}>{(documents) =>
       <Form close={close} onSave={async (form) => {
         await api(`${base}/requests/${record.id}/notification`, json('PUT', {

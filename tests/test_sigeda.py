@@ -489,3 +489,61 @@ def test_outgoing_letter_manual(context):
     assert user.call("POST", f"{base}/letter-drafts/{third['id']}/analyze?advanced=true")["source"] == "manual"  # sin clave: manual
     assert user.call("POST", f"{base}/letter-drafts/{third['id']}/discard")["status"] == "descartada"
     assert all(entry["id"] != third["id"] for entry in user.call("GET", f"{base}/letter-drafts")["items"])
+
+
+def test_letter_sheet_and_corrections(context):
+    """Ficha del oficio: datos, puntos, archivos e historial; corrección con motivo sin cambiar el código C."""
+    user, _, base, _ = context
+    draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("ficha.pdf", synthetic_pdf(f"OFICIO ficha {uuid4().hex}"), "application/pdf")})
+    original = user.call("POST", f"{base}/correspondence", 201, json={
+        "number": f"QA-{uuid4().hex[:6]}", "entity": "Entidad ficticia", "subject": "Oficio original"})
+    accepted = user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+        "number": f"910-{uuid4().hex[:6]}", "issued": "2026-11-03", "entity": "Entidad ficticia", "subject": "Pedido",
+        "letter_type": "requerimiento", "requests_info": True, "notified": "2026-11-04", "channel": "SGD virtual",
+        "points": [{"numeral": "1", "text": "Remitir el POI."}, {"numeral": "2", "text": "Remitir el PEI."}]})
+    letter_id, code = accepted["letter"]["id"], accepted["letter"]["paper_code"]
+
+    sheet = user.call("GET", f"{base}/correspondence/{letter_id}")
+    assert sheet["paper_code"] == code and sheet["files"][0]["main"] and sheet["files"][0]["paper_code"] == code
+    assert [item["numeral"] for item in sheet["request"]["items"]] == ["1", "2"]
+    assert sheet["history"][0]["action"] == "oficio_emitido_aceptado"
+
+    correction = {"kind": "Oficio", "number": sheet["number"], "issued": "2026-11-02", "entity": "Entidad ficticia corregida",
+                  "recipient_name": "ING. PERSONA FICTICIA", "subject": "Pedido", "comment": "",
+                  "letter_type": "requerimiento", "reiterates": [original["id"]], "reason": "Error material en la fecha"}
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "reason": "no"})  # motivo muy corto
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "issued": "2026-11-05"})  # tras la notificación
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "number": ""})  # pedido sin número
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "reiterates": [letter_id]})
+    corrected = user.call("PUT", f"{base}/correspondence/{letter_id}", json=correction)
+    assert corrected["paper_code"] == code and corrected["issued"] == "2026-11-02"
+    assert corrected["entity"] == "Entidad ficticia corregida" and corrected["recipient_name"] == "ING. PERSONA FICTICIA"
+    assert [entry["id"] for entry in corrected["reiterates"]] == [original["id"]]
+    entry = corrected["history"][0]
+    assert entry["action"] == "comunicacion_corregida" and entry["details"]["reason"] == "Error material en la fecha"
+    assert entry["details"]["changes"]["issued"] == {"antes": "2026-11-03", "ahora": "2026-11-02"}
+    assert set(entry["details"]["changes"]) == {"issued", "entity", "recipient_name", "reiterates"}
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json=correction)  # sin cambios
+    reiterated = user.call("GET", f"{base}/correspondence/{original['id']}")
+    assert [entry["id"] for entry in reiterated["reiterated_by"]] == [letter_id]
+
+    first, second = corrected["request"]["items"]
+    point = {"numeral": "1", "text": "Remitir el POI vigente.", "description": "POI vigente", "requirements": []}
+    user.call("PUT", f"{base}/request-items/{first['id']}", 422, json=point)  # falta el motivo
+    edited = user.call("PUT", f"{base}/request-items/{first['id']}", json={**point, "reason": "Texto incompleto"})
+    assert edited["description"] == "POI vigente" and edited["revisions"][-1]["text"] == "Remitir el POI."
+    user.call("POST", f"{base}/request-items/{second['id']}/remove", 422, json={"reason": "no"})
+    user.call("POST", f"{base}/request-items/{second['id']}/remove", json={"reason": "Numeral registrado por error"})
+    sheet = user.call("GET", f"{base}/correspondence/{letter_id}")
+    assert [item["numeral"] for item in sheet["request"]["items"]] == ["1"]
+    assert {"numeral_editado", "numeral_retirado"} <= {entry["action"] for entry in sheet["history"]}
+
+    document_id = sheet["files"][0]["document_id"]
+    assert user.call("GET", f"{base}/documents/{document_id}/source?inline=true", raw=True).startswith(b"%PDF")
+    page = user.call("POST", f"{base}/documents", 201, data={"letter_id": letter_id, "group": "02_REQUERIMIENTOS_INFORMACION"},
+                     files={"file": ("pagina.html", f"<script>{uuid4().hex}</script>".encode(), "text/html")})
+    user.call("GET", f"{base}/documents/{page['document']['id']}/source?inline=true", 415)  # HTML: solo se descarga
+
+    user.call("POST", f"{base}/correspondence/{letter_id}/annul", json={"reason": "Prueba de anulación"})
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "issued": "2026-11-01"})

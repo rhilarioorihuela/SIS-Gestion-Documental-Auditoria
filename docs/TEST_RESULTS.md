@@ -1,5 +1,12 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: ficha del oficio, correcciones y visor
+
+| Comprobación | Resultado |
+| --- | --- |
+| Suite completa (API :8001, sin clave de IA) | **20 aprobadas**. Nueva `test_letter_sheet_and_corrections`: ficha con archivo principal, puntos e historial; motivo obligatorio; fecha posterior a la notificación, número vacío con pedido y autorreiteración rechazados (422); corrección registra antes/ahora sin cambiar el código; "reiterado por" en el oficio original; corrección y retiro de numerales con motivo; vista en línea de PDF y rechazo (415) de HTML; anulada no se corrige. |
+| Frontend | `npm run build` sin errores. Capturas en Edge: lista con enlaces a la ficha, ficha, diálogo "Corregir datos" y visor de PDF (sin guardar cambios en la base de trabajo). |
+
 ## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: elección de modelo y archivo principal
 
 | Comprobación | Resultado |

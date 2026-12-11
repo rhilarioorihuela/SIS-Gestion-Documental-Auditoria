@@ -152,16 +152,23 @@ def correspondence(ctx: Access, direction: str | None = None, limit: int | None 
     receipts = grouped(listing(ctx, m.Receipt, m.Receipt.letter_id.in_(ids),
                                order=m.Receipt.received.desc().nulls_last()), "letter_id")
     links = grouped(listing(ctx, m.CorrespondenceLink, m.CorrespondenceLink.source_id.in_(ids)), "source_id")
-    files = grouped(listing(ctx, m.Occurrence, m.Occurrence.letter_id.in_(ids), m.Occurrence.package_id.is_(None),
-                            m.Occurrence.annulled.is_(False), order=m.Occurrence.seq), "letter_id")
-    names = dict(ctx.db.execute(select(m.Document.id, m.Document.name).where(
-        m.Document.audit_id == ctx.audit_id, m.Document.id.in_({f["document_id"] for group in files.values() for f in group}))).all())
+    files = letter_files(ctx, ids)
     for letter in letters:
         letter["receipts"] = receipts.get(letter["id"], [])
         letter["links"] = links.get(letter["id"], [])
-        letter["files"] = [{"id": f["id"], "document_id": f["document_id"], "paper_code": f["paper_code"],
-                            "name": names.get(f["document_id"], f["path"])} for f in files.get(letter["id"], [])]
+        letter["files"] = files.get(letter["id"], [])
     return letters
+
+
+def letter_files(ctx, letter_ids):
+    """Archivos vigentes de cada comunicación, en orden de código: el principal (seq 0) y luego .1, .2…"""
+    files = listing(ctx, m.Occurrence, m.Occurrence.letter_id.in_(letter_ids), m.Occurrence.package_id.is_(None),
+                    m.Occurrence.annulled.is_(False), order=m.Occurrence.seq)
+    names = dict(ctx.db.execute(select(m.Document.id, m.Document.name).where(
+        m.Document.audit_id == ctx.audit_id, m.Document.id.in_({f["document_id"] for f in files}))).all())
+    return grouped([{"id": f["id"], "letter_id": f["letter_id"], "document_id": f["document_id"],
+                     "paper_code": f["paper_code"], "main": f["seq"] == papers.MAIN,
+                     "name": names.get(f["document_id"], f["path"])} for f in files], "letter_id")
 
 
 @audits.post("/correspondence/{letter_id}/annul")
@@ -353,27 +360,57 @@ def add_item(request_id: str, data: s.ItemInput, ctx: Access):
         m.Item.audit_id == ctx.audit_id, m.Item.request_id == request_id,
     )) or 0
     item = ctx.add(m.Item, request_id=request_id, numeral=data.numeral, text=data.text,
-                   parent_id=parent_id, position=position + 1)
+                   description=data.description or None, parent_id=parent_id, position=position + 1)
     replace_requirements(ctx, item.id, data.requirements)
     log(ctx, "numeral_creado", item.id)
     return {**row(item), "requirements": data.requirements}
 
 
 @audits.put("/request-items/{item_id}")
-def edit_item(item_id: str, data: s.ItemInput, ctx: Access):
+def edit_item(item_id: str, data: s.ItemEdit, ctx: Access):
+    """Corrige un numeral: guarda la versión anterior en el propio numeral y el motivo en la bitácora."""
     item = ctx.get(m.Item, item_id)
     ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == item.request_id).with_for_update())
     ctx.db.refresh(item)
     parent_id = str(data.parent_id) if data.parent_id else None
     validate_parent(ctx, item.request_id, parent_id, item.id)
     previous = [r["text"] for r in listing(ctx, m.ItemRequirement, m.ItemRequirement.item_id == item.id)]
-    item.revisions = [*item.revisions, {"numeral": item.numeral, "text": item.text, "parent_id": item.parent_id,
-                                      "requirements": previous, "at": m.now().isoformat(), "by": ctx.user_id}]
+    item.revisions = [*item.revisions, {"numeral": item.numeral, "text": item.text, "description": item.description,
+                                      "parent_id": item.parent_id, "requirements": previous,
+                                      "at": m.now().isoformat(), "by": ctx.user_id, "reason": data.reason}]
+    changes = differences({"numeral": item.numeral, "description": item.description, "text": item.text},
+                          {"numeral": data.numeral, "description": data.description or None, "text": data.text})
     item.numeral, item.text, item.parent_id = data.numeral, data.text, parent_id
+    item.description = data.description or None
     replace_requirements(ctx, item.id, data.requirements)
     stale(ctx, item.request_id, item.id)
-    log(ctx, "numeral_editado", item.id)
+    log(ctx, "numeral_editado", item.request_id, item=item.id, numeral=item.numeral, reason=data.reason, changes=changes)
     return {**row(item), "requirements": data.requirements}
+
+
+def differences(before, after):
+    """Campos que cambian, con su valor anterior y el nuevo, listos para la bitácora."""
+    plain = lambda value: value.isoformat() if hasattr(value, "isoformat") else value  # noqa: E731
+    return {key: {"antes": plain(before[key]), "ahora": plain(after[key])}
+            for key in after if plain(before[key]) != plain(after[key])}
+
+
+@audits.post("/request-items/{item_id}/remove")
+def remove_item(item_id: str, data: s.AnnulInput, ctx: Access):
+    """Quita un numeral registrado por error. Si ya tiene evidencia o evaluaciones, se corrige en lugar de quitarse."""
+    item = ctx.get(m.Item, item_id)
+    ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == item.request_id).with_for_update())
+    if ctx.db.scalar(ctx.query(m.Item).where(m.Item.parent_id == item.id).limit(1)) is not None:
+        raise HTTPException(409, "Primero quite los numerales que dependen de este.")
+    for table in (m.Evidence, m.Assessment):
+        if ctx.db.scalar(ctx.query(table).where(table.item_id == item.id).limit(1)) is not None:
+            raise HTTPException(409, "El numeral ya tiene evidencia o evaluaciones vinculadas: corríjalo con «Editar».")
+    details = {"numeral": item.numeral, "text": item.text, "reason": data.reason}
+    ctx.db.execute(delete(m.ItemRequirement).where(m.ItemRequirement.audit_id == ctx.audit_id,
+                                                   m.ItemRequirement.item_id == item.id))
+    ctx.db.delete(item)
+    log(ctx, "numeral_retirado", item.request_id, **details)
+    return {"removed": item_id}
 
 
 @audits.put("/requests/{request_id}/notification")

@@ -42,7 +42,20 @@ export interface LetterDraft {
   document: { id: string; name: string; size: number };
 }
 export interface DraftList { items: LetterDraft[]; ai: boolean; types: Record<LetterType, string> }
-export interface LetterFile { id: string; document_id: string; paper_code: string | null; name: string }
+export interface LetterFile { id: string; document_id: string; paper_code: string | null; name: string; main?: boolean }
+export interface LetterSummary {
+  id: string; paper_code: string | null; kind: string; number: string | null; subject: string; direction: string; annulled: boolean;
+}
+export interface HistoryEntry {
+  id: string; action: string; created: string; actor: string;
+  details: { reason?: string; numeral?: string; text?: string; changes?: Record<string, { antes: unknown; ahora: unknown }> };
+}
+/** Ficha de una comunicación: datos, archivos, vínculos, requerimiento con sus puntos e historial. */
+export interface LetterSheet extends Letter {
+  letter_type?: LetterType | null; files: LetterFile[]; receipts: Receipt[];
+  reiterates: LetterSummary[]; reiterated_by: LetterSummary[]; responds_to: LetterSummary[]; responses: LetterSummary[];
+  request: RequestRecord | null; history: HistoryEntry[];
+}
 export interface SupervisionSummary {
   parts: Record<'1' | '2', { emitida: number; recibida: number; anulada: number }>;
   request_counts: { sin_respuesta: number; parcial: number; completa: number; vencidos: number };
@@ -110,6 +123,8 @@ export interface ImportRow {
 
 export type Client = <T,>(path: string, options?: RequestInit) => Promise<T>;
 export type Downloader = (path: string, filename: string) => Promise<void>;
+/** Obtiene un archivo protegido (con la sesión) como Blob, para verlo o guardarlo. */
+export type FileFetcher = (path: string) => Promise<Blob>;
 
 export function client(token: string, onExpired: () => void): Client {
   return async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
@@ -130,12 +145,21 @@ function request(path: string, token: string, options: RequestInit) {
   return fetch(`/api/v1${path}`, { ...options, headers });
 }
 
-export function downloader(token: string, onExpired: () => void): Downloader {
-  return async (path, filename) => {
+export function fileFetcher(token: string, onExpired: () => void): FileFetcher {
+  return async (path) => {
     const response = await request(path, token, {});
     if (response.status === 401) onExpired();
-    if (!response.ok) throw new Error('No fue posible descargar el archivo.');
-    const url = URL.createObjectURL(await response.blob());
+    if (!response.ok) {
+      const data = await response.json().catch(() => null);
+      throw new Error(typeof data?.detail === 'string' ? data.detail : 'No fue posible obtener el archivo.');
+    }
+    return response.blob();
+  };
+}
+
+export function downloader(fetchFile: FileFetcher): Downloader {
+  return async (path, filename) => {
+    const url = URL.createObjectURL(await fetchFile(path));
     const anchor = document.createElement('a');
     anchor.href = url;
     anchor.download = filename;
