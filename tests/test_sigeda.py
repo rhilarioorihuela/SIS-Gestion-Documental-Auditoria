@@ -381,3 +381,52 @@ def test_paper_codes(context):
     assert codes == ["C1.1.1", "C1.1.2", "C1.1.3", "C1.1.4", "C1.2.1", "C2.1.1", "C2.2.1"]
     requests = list(index["REQUERIMIENTOS"].iter_rows(min_row=2, values_only=True))
     assert [(row[0], row[1]) for row in requests] == [("REQ-C1.1.4", "C1.1.4")]
+
+
+def test_holidays(context):
+    """Feriados compartidos: nacionales, días no laborables y regionales recalculan los vencimientos."""
+    user, other, base, _ = context
+    listing_ = user.call("GET", "/holidays?year=2026")
+    assert listing_["can_edit"] and "Ica" in listing_["regions"]
+    assert any(entry["day"] == "2026-07-28" and entry["region"] is None for entry in listing_["items"])
+    for entry in listing_["items"]:  # Restos de una ejecución anterior.
+        if entry["name"].startswith("QA "):
+            user.call("DELETE", f"/holidays/{entry['id']}")
+    if not other.call("GET", "/holidays")["can_edit"]:
+        other.call("POST", "/holidays", 403, json={"day": "2026-11-04", "name": "QA sin permiso"})
+
+    record = user.call("POST", f"{base}/requests", 201, json={
+        "letter": {"number": "OF-FERIADOS-01", "issued": "2026-10-30", "entity": "Entidad ficticia", "subject": "Plazos"},
+    })
+    path = f"{base}/requests/{record['id']}"
+    user.call("PUT", f"{base}/settings/calendar", json={"holidays": ["2026-10-12"], "region": None})
+    notified = user.call("PUT", f"{path}/notification", json={"effective": "2026-11-02", "channel": "SGD virtual"})
+    assert notified["due"] == "2026-11-09"  # Del martes 3 al lunes 9: cinco días hábiles.
+
+    national = user.call("POST", "/holidays", 201, json={
+        "day": "2026-11-04", "name": "QA día no laborable", "kind": "no_laborable"})
+    user.call("POST", "/holidays", 409, json={"day": "2026-11-04", "name": "QA duplicado"})
+    assert user.call("GET", path)["due"] == "2026-11-10"
+
+    regional = user.call("POST", "/holidays", 201, json={"day": "2026-11-05", "name": "QA feriado de Ica", "region": "Ica"})
+    other_region = user.call("POST", "/holidays", 201, json={"day": "2026-11-06", "name": "QA feriado de Cusco", "region": "Cusco"})
+    assert user.call("GET", path)["due"] == "2026-11-10"  # La auditoría aún no tiene región.
+    user.call("PUT", f"{base}/settings/calendar", json={"holidays": ["2026-10-12"], "region": "Ica"})
+    assert user.call("GET", path)["due"] == "2026-11-11"
+    user.call("PUT", f"{base}/settings/calendar", json={"holidays": ["2026-10-12"], "region": "Mordor"}, status=422)
+
+    edited = user.call("PUT", f"/holidays/{national['id']}", json={
+        "day": "2026-11-03", "name": "QA día no laborable", "kind": "no_laborable"})
+    assert edited["day"] == "2026-11-03" and user.call("GET", path)["due"] == "2026-11-11"
+    for entry in (national, regional, other_region):
+        user.call("DELETE", f"/holidays/{entry['id']}")
+    assert user.call("GET", path)["due"] == "2026-11-09"
+    user.call("PUT", f"{base}/settings/calendar", json={"holidays": ["2026-10-12"], "region": None})
+
+    loaded = user.call("POST", "/holidays/national", json={"year": 2031})
+    assert user.call("POST", "/holidays/national", json={"year": 2031})["added"] == 0
+    year_2031 = user.call("GET", "/holidays?year=2031")["items"]
+    assert any(entry["day"] == "2031-04-11" and entry["name"] == "Viernes Santo" for entry in year_2031)
+    if loaded["added"]:
+        for entry in year_2031:
+            user.call("DELETE", f"/holidays/{entry['id']}")

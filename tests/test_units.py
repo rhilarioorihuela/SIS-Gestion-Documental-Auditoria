@@ -97,3 +97,12 @@ def test_legacy_password_hashes_remain_valid():
     salt = "00" * 16
     legacy = f"{salt}:{hashlib.scrypt(b'SigedaDemo2026!', salt=bytes.fromhex(salt), n=16384, r=8, p=1).hex()}"
     assert verify_password("SigedaDemo2026!", legacy)
+
+
+def test_national_holidays():
+    from sigeda.feriados import easter, national_holidays
+
+    assert easter(2025) == date(2025, 4, 20) and easter(2026) == date(2026, 4, 5) and easter(2027) == date(2027, 3, 28)
+    days = dict(national_holidays(2026))
+    assert len(days) == 16
+    assert days[date(2026, 4, 3)] == "Viernes Santo" and days[date(2026, 12, 9)] == "Batalla de Ayacucho"

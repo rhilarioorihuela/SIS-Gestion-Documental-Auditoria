@@ -7,6 +7,12 @@ import { NewAuditDialog, ROLE_LABELS } from './lifecycle';
 import { DownloadButton } from './repository';
 import { Badge, Field, Form, Heading, Message, Modal, PasswordInput, Remote, Table, displayDate, list, nullable, value } from './ui';
 
+const REGIONS = [
+  'Amazonas', 'Áncash', 'Apurímac', 'Arequipa', 'Ayacucho', 'Cajamarca', 'Callao', 'Cusco', 'Huancavelica', 'Huánuco', 'Ica', 'Junín',
+  'La Libertad', 'Lambayeque', 'Lima Metropolitana', 'Lima Provincias', 'Loreto', 'Madre de Dios', 'Moquegua', 'Pasco', 'Piura', 'Puno',
+  'San Martín', 'Tacna', 'Tumbes', 'Ucayali',
+];
+
 const SUMMARY_LABELS: Record<string, string> = {
   comunicaciones_creadas: 'Comunicaciones creadas', recepciones_creadas: 'Recepciones', vinculos_creados: 'Vínculos respuesta → oficio',
   requerimientos_creados: 'Requerimientos con plazo', emitidas_existentes: 'Emitidas ya registradas', recibidas_existentes: 'Recibidas ya registradas',
@@ -148,13 +154,19 @@ export function SettingsPage({ api, base }: PageContext) {
     {notice && <Message kind="info" value={notice} />}
     <Remote<Settings> api={api} path={`${base}/settings`}>{(settings, refresh) => <>
       <div className="detail-grid">
-        <section className="card"><header className="card-header"><div><h2>Calendario de plazos</h2><p>Versión {settings.calendar_version} · America/Lima</p></div></header>
+        <section className="card"><header className="card-header"><div><h2>Calendario de plazos</h2><p>Versión {settings.calendar_version} · America/Lima</p></div>
+          <a className="button secondary compact" href="#/feriados">Ver feriados</a></header>
           {settings.role === 'jefe' ? <Form label="Guardar calendario" onSave={async (form) => {
-            await api(`${base}/settings/calendar`, json('PUT', { holidays: list(form, 'holidays') }));
-            setNotice('Calendario actualizado para los cargos que se registren a partir de ahora.'); refresh();
+            await api(`${base}/settings/calendar`, json('PUT', { holidays: list(form, 'holidays'), region: value(form, 'region') || null }));
+            setNotice('Calendario actualizado. Los vencimientos de los requerimientos notificados se recalcularon.'); refresh();
           }}>
-            <Field label="Feriados y días no laborables (AAAA-MM-DD, uno por línea)"><textarea rows={4} name="holidays" defaultValue={settings.holidays.join('\n')} /></Field>
-          </Form> : <div className="modal-body">{settings.holidays.join(' · ') || 'Sin feriados configurados.'}</div>}
+            <p className="muted">Los feriados nacionales y los días no laborables se registran en la página <a href="#/feriados">Feriados</a> y se aplican a todas las auditorías.</p>
+            <Field label="Región de la entidad auditada (aplica sus feriados regionales)"><select name="region" defaultValue={settings.region || ''}>
+              <option value="">Sin feriados regionales</option>
+              {REGIONS.map((region) => <option key={region} value={region}>{region}</option>)}</select></Field>
+            <Field label="Días adicionales solo para esta auditoría (AAAA-MM-DD, uno por línea)"><textarea rows={3} name="holidays" defaultValue={settings.holidays.join('\n')} /></Field>
+          </Form> : <div className="modal-body"><p>Región de la entidad: <strong>{settings.region || 'sin feriados regionales'}</strong></p>
+            <p>Días adicionales de esta auditoría: {settings.holidays.join(' · ') || 'ninguno'}.</p></div>}
         </section>
         <section className="card detail-card"><h2>Integraciones</h2><dl>
           <div><dt>Almacenamiento activo</dt><dd>Local (volumen del servidor)</dd></div>

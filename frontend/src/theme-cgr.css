@@ -180,6 +180,15 @@ input[type=checkbox] { accent-color: var(--rojo); }
 .password-rules li::marker { color: var(--rojo); }
 .modal .password-form { padding-top: 4px; }
 
+/* Feriados */
+.capitalize { text-transform: capitalize; }
+.holiday-help { margin: 0 16px 16px; padding: 12px 14px; border-radius: 8px; background: var(--fondo-suave); border: 1px solid var(--borde);
+  border-left: 4px solid var(--azul-cat); font-size: 13px; color: var(--texto-suave); }
+.holiday-help strong { display: block; margin-bottom: 6px; color: var(--titulo-card); }
+.holiday-help ul { list-style: disc; padding-left: 18px; display: grid; gap: 3px; }
+.holiday-help li::marker { color: var(--rojo); }
+.holiday-help b { color: var(--titulo-card); }
+
 /* Mensajes informativos con la paleta institucional */
 .message.info { background: #e6eefb; color: #0b3a8c; }
 

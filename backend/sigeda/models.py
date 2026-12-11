@@ -172,6 +172,28 @@ class Settings(Scoped, Base):
     groups: Mapped[list] = mapped_column(JSONB, default=lambda: GROUPS.copy())
     drive_root: Mapped[str | None] = mapped_column(String(150))
     ai_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Región de la entidad: sus feriados regionales también se descuentan de los plazos.
+    region: Mapped[str | None] = mapped_column(String(60))
+    # Huella del calendario con el que se calcularon los vencimientos (se recalculan si cambia).
+    calendar_key: Mapped[str | None] = mapped_column(String(64))
+
+
+HOLIDAY_KINDS = ("feriado", "no_laborable")
+
+
+class Holiday(Entity, Base):
+    """Feriados y días no laborables compartidos por todas las auditorías (región vacía = nacional)."""
+
+    __tablename__ = "holidays"
+    __table_args__ = (CheckConstraint("kind IN ('feriado', 'no_laborable')"),)
+    day: Mapped[date] = mapped_column(Date, index=True)
+    name: Mapped[str] = mapped_column(String(150))
+    kind: Mapped[str] = mapped_column(String(20), default="feriado")
+    region: Mapped[str | None] = mapped_column(String(60))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_by: Mapped[str | None] = mapped_column(String(36))
+    updated: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_by: Mapped[str | None] = mapped_column(String(36))
 
 
 LINK_KINDS = ("responde", "complementa", "solicita_ampliacion", "concede_ampliacion", "adjunta", "reitera", "referencia")

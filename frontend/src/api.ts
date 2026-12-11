@@ -78,8 +78,10 @@ export interface SearchResult { document: DocumentRecord; fragment: Fragment | n
 export interface Job { id: string; document_name: string; status: string; errors: string[]; attempts: number; progress: number; updated: string; queue_error?: string }
 export interface Settings {
   holidays: string[]; calendar_version: number; role: string; groups: string[];
-  storage_mode: string; drive_status: string; ai_status: string; auth_mode: string;
+  storage_mode: string; drive_status: string; ai_status: string; auth_mode: string; region: string | null;
 }
+export interface Holiday { id: string; day: string; name: string; kind: 'feriado' | 'no_laborable'; region: string | null }
+export interface HolidayList { items: Holiday[]; years: number[]; regions: string[]; can_edit: boolean }
 export interface Member {
   id: string; user_id: string; email: string; name: string; role: Exclude<Role, 'admin'>; active: boolean;
   cgr_code: string | null; career: string | null; birth_date?: string | null; phone?: string | null;

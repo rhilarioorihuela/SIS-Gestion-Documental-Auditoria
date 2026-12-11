@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints
 
+from .feriados import REGIONS
+
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)]
 Long = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
 Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
@@ -98,8 +100,29 @@ class MemberEdit(Input):
     role: Literal["supervisor", "jefe", "integrante"]
 
 
+def known_region(value: str | None) -> str | None:
+    if value is not None and value not in REGIONS:
+        raise ValueError("Seleccione una región de la lista.")
+    return value
+
+
+Region = Annotated[str | None, AfterValidator(known_region)]
+
+
 class CalendarInput(Input):
     holidays: list[date] = Field(max_length=400)
+    region: Region = None
+
+
+class HolidayInput(Input):
+    day: date = Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=150)]
+    kind: Literal["feriado", "no_laborable"] = "feriado"
+    region: Region = None
+
+
+class HolidayYear(Input):
+    year: int = Field(ge=2000, le=2100)
 
 
 class LetterInput(Input):

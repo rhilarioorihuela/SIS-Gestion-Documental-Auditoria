@@ -1,7 +1,7 @@
 import './style.css';
 import './theme-cgr.css';
 import {
-  Archive, ArrowDownLeft, ArrowRight, Building2, ChevronDown, ChevronRight, ClipboardList, Database, FileUp, FolderTree,
+  Archive, ArrowDownLeft, ArrowRight, Building2, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Database, FileUp, FolderTree,
   KeyRound, LayoutDashboard, LogOut, Mail, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -9,6 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { client, downloader, json } from './api';
 import type { Audit, Health, User } from './api';
 import { DashboardPage } from './dashboard';
+import { HolidaysPage } from './holidays';
 import { AuditSheetPage, ROLE_LABELS } from './lifecycle';
 import {
   AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
@@ -31,6 +32,7 @@ const modules = [
     { key: 'procesamientos', label: 'Procesamientos', icon: Database },
     { key: 'importacion', label: 'Importación y migración', icon: FileUp },
     { key: 'configuracion', label: 'Configuración', icon: Settings2 },
+    { key: 'feriados', label: 'Feriados', icon: CalendarDays },
   ] },
 ];
 
@@ -158,7 +160,7 @@ function App() {
   // El supervisor solo consulta: no ve importación ni configuración de la auditoría.
   const supervisor = audit?.role === 'supervisor' && !user?.is_admin;
   const visible = supervisor ? modules.map((group) => group.group === 'Administración'
-    ? { ...group, items: group.items.filter((item) => item.key === 'procesamientos') } : group) : modules;
+    ? { ...group, items: group.items.filter((item) => ['procesamientos', 'feriados'].includes(item.key)) } : group) : modules;
   const navigation = user?.is_admin ? visible.map((group) => group.group === 'Administración'
     ? { ...group, items: [...group.items, adminModule] } : group) : visible;
   const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
@@ -168,6 +170,7 @@ function App() {
   if (current.page === 'auditorias') content = <AuditsPage api={api} audits={audits} refreshAudits={refreshAudits} selectAudit={selectAudit} user={user} />;
   else if (current.page === 'ficha' && (current.detail || audit)) content = <AuditSheetPage api={api} key={current.detail || audit?.id}
     auditId={(current.detail || audit?.id)!} user={user} onChanged={() => { refreshAudits(); }} />;
+  else if (current.page === 'feriados') content = <HolidaysPage api={api} />;
   else if (current.page === 'usuarios' && user?.is_admin) content = <UsersPage api={api} currentUser={user} />;
   else if (!audit) content = <><Heading title="Panel de control" />
     <Message kind={auditError ? 'error' : 'info'} value={auditError || (user ? 'Cree o seleccione una auditoría para comenzar.' : 'Cargando auditorías…')} /></>;

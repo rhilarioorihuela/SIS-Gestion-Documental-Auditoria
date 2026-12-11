@@ -1,5 +1,13 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: feriados
+
+| Comprobación | Resultado |
+| --- | --- |
+| Migración `0008` | Aplicada en la base de trabajo (con respaldo previo `pg_dump -Fc`) y en `sigeda_test`. Carga 48 feriados nacionales (2025–2027). |
+| Suite completa contra la API de pruebas (:8001, base `sigeda_test`) | **16 aprobadas**. Nuevas: `test_national_holidays` (Semana Santa y feriados fijos) y `test_holidays` (permisos, duplicados 409, día no laborable, feriado regional que solo aplica con la región de la entidad, edición, eliminación y recálculo del vencimiento, carga de un año). |
+| Frontend | `npm run build` sin errores. Capturas en Edge de *Feriados* (jefe y supervisor), diálogo *Agregar día* y *Configuración*, sin errores de página. |
+
 ## Versión 0.3 (en desarrollo) — 10 de diciembre de 2026
 
 | Comprobación | Resultado |

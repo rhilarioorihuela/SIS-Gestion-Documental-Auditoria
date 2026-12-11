@@ -1,5 +1,6 @@
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
+import hashlib
 from typing import Annotated
 from zoneinfo import ZoneInfo
 
@@ -59,6 +60,37 @@ def today():
     return datetime.now(ZoneInfo("America/Lima")).date()
 
 
+def audit_calendar(ctx, current=None):
+    """Días que no cuentan para los plazos de la auditoría y huella de ese calendario.
+
+    Son los feriados y días no laborables nacionales, los de la región de la entidad y los días
+    adicionales que la comisión registró solo para esta auditoría.
+    """
+    current = current or settings(ctx)
+    query = select(m.Holiday.day).where(
+        (m.Holiday.region.is_(None)) | (m.Holiday.region == current.region) if current.region else m.Holiday.region.is_(None))
+    days = {day.isoformat() for day in ctx.db.scalars(query)} | set(current.holidays or [])
+    key = hashlib.sha256("|".join([current.region or "", *sorted(days)]).encode()).hexdigest()
+    return days, key
+
+
+def sync_due_dates(ctx):
+    """Recalcula los vencimientos notificados si cambió el calendario (feriados nuevos, región o días propios)."""
+    current = settings(ctx)
+    if current is None:
+        return
+    days, key = audit_calendar(ctx, current)
+    if current.calendar_key == key:
+        return
+    notified = dict(ctx.db.execute(select(m.Notification.request_id, m.Notification.effective)
+                                   .where(m.Notification.audit_id == ctx.audit_id)).all())
+    for request in ctx.db.scalars(ctx.query(m.Request).where(m.Request.id.in_(list(notified)))):
+        if request.explicit_due is None:
+            request.original_due = business_due(notified[request.id], request.business_days, days)
+        request.calendar_version = current.calendar_version
+    current.calendar_key = key
+
+
 # --- Auditorías y membresías ------------------------------------------------------------------
 @audits.get("/settings")
 def get_settings(ctx: Access):
@@ -66,7 +98,8 @@ def get_settings(ctx: Access):
     from .providers import provider_status
 
     current = settings(ctx)
-    return {**row(current, ("drive_root",)), "role": ctx.role, "auth_mode": AUTH_MODE, **provider_status(current)}
+    return {**row(current, ("drive_root", "calendar_key")), "role": ctx.role, "auth_mode": AUTH_MODE,
+            **provider_status(current)}
 
 
 @audits.put("/settings/calendar")
@@ -74,11 +107,13 @@ def calendar(data: s.CalendarInput, ctx: Access):
     ctx.require_chief()
     current = ctx.db.scalar(ctx.query(m.Settings).with_for_update())
     values = sorted({holiday.isoformat() for holiday in data.holidays})
-    if current.holidays != values:
+    if current.holidays != values or current.region != data.region:
         current.holidays = values
+        current.region = data.region
         current.calendar_version += 1
-    log(ctx, "calendario_actualizado", current.id, version=current.calendar_version)
-    return row(current, ("drive_root",))
+    sync_due_dates(ctx)
+    log(ctx, "calendario_actualizado", current.id, version=current.calendar_version, region=current.region)
+    return row(current, ("drive_root", "calendar_key"))
 
 
 @audits.get("/members")
@@ -202,6 +237,8 @@ def deadline(request, extensions, date_now):
 
 def request_views(ctx, records):
     """Vista de requerimientos cargada en bloque (sin consultas por registro)."""
+    records = list(records)
+    sync_due_dates(ctx)  # Actualiza en el lugar los registros ya cargados si cambió el calendario.
     requests_ = [row(record) for record in records]
     if not requests_:
         return []
@@ -377,7 +414,8 @@ def notify(request_id: str, data: s.NotificationInput, ctx: Access):
 
 def apply_due(ctx, request, effective):
     calendar_ = settings(ctx)
-    request.original_due = request.explicit_due or business_due(effective, request.business_days, calendar_.holidays)
+    days, _ = audit_calendar(ctx, calendar_)
+    request.original_due = request.explicit_due or business_due(effective, request.business_days, days)
     request.calendar_version = calendar_.calendar_version
 
 

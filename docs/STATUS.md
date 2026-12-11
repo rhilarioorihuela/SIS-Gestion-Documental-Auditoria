@@ -10,6 +10,7 @@ Versión **0.2.0** (10 de diciembre de 2026). Preparada para el piloto en la red
 - **Códigos C1/C2:** asignación automática e inmutable por parte, archivos de cuarto nivel, anulación que libera el código y conversión de códigos históricos (migración `0006`).
 - **Supervisión:** resumen por parte y requerimientos sin respuesta, parciales y vencidos en la ficha; el supervisor no ve acciones de escritura (correspondencia, requerimientos, matriz, repositorio, procesamientos) ni los módulos de importación y configuración, y la API las rechaza (403).
 - **Papeles de trabajo:** nueva página con el índice completo C1/C2 por parte, relación responde a / respondido por, archivos de cuarto nivel y descarga del índice y del expediente.
+- **Feriados y días no laborables:** tabla única con interfaz (administración y jefatura editan; todos consultan), feriados nacionales precargados, región de la entidad por auditoría y recálculo automático de vencimientos (migración `0008`).
 - **Índice para IA:** índice documental con hojas CORRESPONDENCIA y LEEME y expediente ZIP organizado por código C.
 
 ## Novedades de 0.2
