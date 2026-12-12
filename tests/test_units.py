@@ -236,3 +236,38 @@ def test_incoming_proposal_normalization():
                       "documentos_citados": [], "ampliacion_solicitada": {"dias_solicitados": None}, "responde_todo": True}, letters)
     assert (mail["kind"], mail["number"], mail["channel"], mail["received"]) == ("Correo", None, None, None)
     assert mail["extension_request"] == {"days": None} and "Pide ampliación" in mail["notes"] and mail["completeness"] == "completa"
+
+
+def test_reading_parts_split(tmp_path, monkeypatch):
+    """Un PDF que supera el límite se divide en partes por páginas, todas bajo el límite; el original no cambia."""
+    import hashlib
+    import os
+    import pymupdf
+    from sigeda import partes
+
+    source = tmp_path / "expediente.pdf"
+    with pymupdf.open() as pdf:
+        for number in range(12):
+            page = pdf.new_page()
+            page.insert_text((60, 60), f"Valorización página {number + 1}")
+            noise = pymupdf.Pixmap(pymupdf.csRGB, 220, 220, os.urandom(220 * 220 * 3), False)  # aleatoria: no se comprime
+            page.insert_image(pymupdf.Rect(60, 80, 500, 520), pixmap=noise)
+        pdf.save(source)
+    before = hashlib.sha256(source.read_bytes()).hexdigest()
+    limit = source.stat().st_size // 3
+    monkeypatch.setattr(partes, "PART_LIMIT", limit)
+    monkeypatch.setattr(partes, "TARGET", int(limit * 0.85))
+
+    data = partes.split(source, tmp_path / "partes")
+    assert data["pages"] == 12 and len(data["parts"]) >= 3 and not data["oversized"]
+    assert data["parts"][0]["first"] == 1 and data["parts"][-1]["last"] == 12
+    for previous, current in zip(data["parts"], data["parts"][1:]):
+        assert current["first"] == previous["last"] + 1  # rangos continuos, sin saltos ni repeticiones
+    for part in data["parts"]:
+        path = tmp_path / "partes" / part["file"]
+        assert path.stat().st_size <= limit
+        with pymupdf.open(path) as piece:
+            assert len(piece) == part["last"] - part["first"] + 1
+            assert f"página {part['first']}" in piece[0].get_text()
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == before
+    assert partes.part_name("C2.3.5 - Informe.pdf", data["parts"][0], 3).startswith("C2.3.5 - Informe_parte-1-de-3_pags-1-")

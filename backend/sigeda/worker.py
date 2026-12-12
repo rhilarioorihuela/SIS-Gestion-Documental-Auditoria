@@ -4,7 +4,7 @@ from zipfile import BadZipFile, ZipFile
 from celery import Celery
 from fastapi import HTTPException
 
-from . import models as m
+from . import models as m, partes
 from .config import CELERY_ALWAYS_EAGER, REDIS_URL, Session
 from .extraction import MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_TOTAL, MAX_CHARS, archive_name, parts, segments
 from .security import Scope, set_scope
@@ -13,8 +13,9 @@ from .storage import LocalStorage, lock_key, register_document
 celery = Celery("sigeda", broker=REDIS_URL)
 celery.conf.update(
     task_acks_late=True, task_reject_on_worker_lost=True, worker_prefetch_multiplier=1,
-    task_soft_time_limit=260, task_time_limit=300, task_ignore_result=True,
-    broker_transport_options={"visibility_timeout": 600}, broker_connection_retry_on_startup=True,
+    # Un expediente escaneado de cientos de páginas pasa por OCR página a página: puede tardar horas.
+    task_soft_time_limit=6 * 3600, task_time_limit=6 * 3600 + 300, task_ignore_result=True,
+    broker_transport_options={"visibility_timeout": 7 * 3600}, broker_connection_retry_on_startup=True,
     task_publish_retry=False,
     # Solo para pruebas locales sin Redis: ejecuta la tarea en el mismo proceso.
     task_always_eager=CELERY_ALWAYS_EAGER, task_eager_propagates=False,
@@ -115,6 +116,8 @@ def process_document(audit_id, job_id):
         set_job(audit_id, job_id, status="procesando", progress=0, attempts=job.attempts + 1)
         document = ctx.get(m.Document, job.document_id)
         occurrence = ctx.get(m.Occurrence, job.occurrence_id)
+        large = partes.needs_parts(document) and partes.latest_version(ctx, document.id)
+        large = partes.Stored(large.storage_key) if large else None  # se usa después de cerrar la sesión
         try:
             if job.package_id:
                 issues, count = index_package(ctx, ctx.get(m.Package, job.package_id), document, occurrence, job_id)
@@ -127,3 +130,5 @@ def process_document(audit_id, job_id):
         except Exception as error:
             db.rollback()
             set_job(audit_id, job_id, status="error", errors=[f"Fallo de procesamiento ({type(error).__name__})."])
+    if large:  # PDF de más de 200 MB: partes para lectura, después de guardar el índice (fuera de la transacción)
+        partes.ensure(large, wait=True)

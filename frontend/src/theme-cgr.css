@@ -377,3 +377,5 @@ input::placeholder { font-weight: 400; }
 .annex-file-actions { display: inline-flex; gap: 10px; margin-left: 12px; }
 .annex-file-actions .small-link { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }
 .annex-chip.extends { border-color: #8f8f8f; color: #333; background: #f3f3f3; }
+.annex-parts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0; font-size: 12.5px; }
+.annex-parts strong { font-weight: 600; }

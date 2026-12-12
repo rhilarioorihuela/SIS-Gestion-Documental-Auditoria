@@ -16,7 +16,7 @@ from uuid import UUID
 from fastapi import File, Form, HTTPException, UploadFile
 from pydantic import Field
 
-from . import models as m, papers, schemas as s
+from . import models as m, papers, partes, schemas as s
 from .extraction import parts
 from .oficios import MODEL, AnalysisError, ai_available, ask, clip, pdf_content, read_pdf
 from .respuestas import GROUP, dispatch, folder_path, registered_as, resume_pending, safe_name
@@ -133,6 +133,7 @@ def file_view(ctx, occurrence, relations, codes=None):
             "path": occurrence.path or document.name, "name": document.name, "size": document.size, "mime": document.mime,
             "status": document.status, "main": occurrence.seq == papers.MAIN,
             "description": document.description, "relations": relations.get(document.id, []),
+            "reading_parts": partes.summary(ctx, document),
             "complements": ({"occurrence_id": occurrence.complements_id, "paper_code": (codes or {}).get(occurrence.complements_id)}
                             if occurrence.complements_id else None)}
 

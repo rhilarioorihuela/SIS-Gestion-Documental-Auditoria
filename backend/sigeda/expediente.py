@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from . import models as m
+from . import models as m, partes
 from .papers import code_sort_key
 from .storage import LocalStorage
 
@@ -235,6 +235,11 @@ def index_sheets(ctx, layout=None):
     return result
 
 
+PARTS_README = (
+    "Estos PDF pesan más de 200 MB. Para que una IA pueda leerlos, se incluyen divididos por rangos de páginas.\n"
+    "El original completo se conserva sin cambios en SADE con su código C y su huella (SHA-256); el índice cita al original.\n\n")
+
+
 def package(ctx):
     """ZIP del expediente: índice, guía y originales en carpetas por código C."""
     from .documents import workbook
@@ -243,7 +248,7 @@ def package(ctx):
     storage = LocalStorage()
     handle, name = tempfile.mkstemp(prefix="expediente-", suffix=".zip")
     os.close(handle)
-    missing = []
+    missing, split = [], []
     try:
         with zipfile.ZipFile(name, "w", compression=zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
             archive.writestr(INDEX_NAME, workbook("indice", index_sheets(ctx, layout)).body)
@@ -257,7 +262,21 @@ def package(ctx):
                 if source is None or not source.is_file():
                     missing.append(path)
                     continue
+                document = layout.documents[occurrence.document_id]
+                ready = partes.ensure(version, wait=True) if partes.needs_parts(document) else None
+                if ready:  # PDF grande: van sus partes para lectura; el original queda en SADE como evidencia
+                    count = len(ready["parts"])
+                    names = []
+                    for part in ready["parts"]:
+                        inner = f"{PurePosixPath(path).parent}/{partes.part_name(PurePosixPath(path).name, part, count)}"
+                        archive.write(partes.folder_for(version) / part["file"], inner)
+                        names.append(f"   - {PurePosixPath(inner).name} (páginas {part['first']} a {part['last']})")
+                    split.append(f"{path}\n   Original: {ready['pages']} páginas, {round(document.size / 1048576)} MB, "
+                                 f"SHA-256 {document.sha256}\n" + "\n".join(names))
+                    continue
                 archive.write(source, path)
+            if split:
+                archive.writestr("PARTES_PARA_LECTURA.txt", PARTS_README + "\n\n".join(split) + "\n")
             if missing:
                 archive.writestr("ARCHIVOS_NO_DISPONIBLES.txt", "\n".join(missing))
     except Exception:

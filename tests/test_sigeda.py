@@ -891,3 +891,50 @@ def test_annex_files_later(context):
     assert user.call("GET", f"{base}/request-items/{item}/evidence") == []
     reused = user.call("POST", f"{files}/files", 201, files={"file": ("nuevo.txt", uuid4().bytes, "text/plain")})
     assert reused["paper_code"] == f"{code}.1"  # el código liberado lo toma el siguiente archivo
+
+
+def test_reading_parts_api(context):
+    """PDF que supera READ_PART_MB: partes para lectura en el panel, descarga y expediente ZIP; el original no cambia.
+    Requiere la API de pruebas con READ_PART_MB=1; con el límite normal (200 MB) solo verifica que no se dividen."""
+    import os
+    import time
+    import zipfile
+    import pymupdf
+
+    user, _, base, _ = context
+    with pymupdf.open() as pdf:
+        for number in range(10):
+            page = pdf.new_page()
+            page.insert_text((60, 60), f"Valorización {number + 1} {uuid4().hex}")
+            page.insert_image(pymupdf.Rect(60, 80, 500, 520),
+                              pixmap=pymupdf.Pixmap(pymupdf.csRGB, 420, 420, os.urandom(420 * 420 * 3), False))
+        big = pdf.tobytes()
+    draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("carta-expediente.pdf", synthetic_pdf(f"carta {uuid4().hex}"), "application/pdf")})
+    accepted = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Remite expediente de obra", "received": "2026-11-06",
+        "channel": "Correo electrónico", "related": [], "attachments": []})
+    letter_id, code = accepted["letter"]["id"], accepted["letter"]["paper_code"]
+    files = f"{base}/correspondence/{letter_id}/annexes"
+    added = user.call("POST", f"{files}/files", 201, files={"file": ("expediente-obra.pdf", big, "application/pdf")})
+    document = next(f for f in user.call("GET", files)["files"] if f["paper_code"] == added["paper_code"])
+    state = user.call("GET", f"{base}/documents/{document['document_id']}/reading-parts")
+    if state["state"] == "no_requiere":
+        assert document["reading_parts"] is None and len(big) < state["limit_mb"] * 1024 * 1024
+        return
+    for _ in range(60):
+        if state["state"] == "listo":
+            break
+        time.sleep(1)
+        state = user.call("GET", f"{base}/documents/{document['document_id']}/reading-parts")
+    assert state["state"] == "listo" and state["pages"] == 10 and len(state["parts"]) >= 2
+    assert state["parts"][0]["first"] == 1 and state["parts"][-1]["last"] == 10
+    part = user.call("GET", f"{base}/documents/{document['document_id']}/reading-parts/1", raw=True)
+    with pymupdf.open(stream=part, filetype="pdf") as piece:
+        assert len(piece) == state["parts"][0]["last"]
+    assert user.call("GET", f"{base}/documents/{document['document_id']}/source", raw=True) == big  # original intacto
+    archive = zipfile.ZipFile(BytesIO(user.call("GET", f"{base}/exports/expediente", raw=True)))
+    names = archive.namelist()
+    mine = [name for name in names if f"{added['paper_code']} - expediente-obra" in name]
+    assert mine and all("_parte-" in name for name in mine) and len(mine) == len(state["parts"])
+    assert added["paper_code"] in archive.read("PARTES_PARA_LECTURA.txt").decode("utf-8")

@@ -69,7 +69,12 @@ export interface AnnexFile {
   status: string; main: boolean; description: string | null; relations: AnnexRelation[];
   /** Archivo del mismo documento que este anexo amplía o detalla. */
   complements: { occurrence_id: string; paper_code: string | null } | null;
+  /** PDF de más de 200 MB: copias por rango de páginas para que una IA pueda leerlas (el original no cambia). */
+  reading_parts: ReadingParts | null;
 }
+
+export type ReadingPart = { n: number; first: number; last: number; size: number };
+export type ReadingParts = { state: 'listo' | 'generando' | 'pendiente' | 'error' | 'no_requiere'; pages?: number; parts?: ReadingPart[]; detail?: string };
 export interface AnnexRequest { id: string; letter_id: string; code: string; label: string; items: { id: string; numeral: string; summary: string; text: string }[] }
 export interface AnnexPanel {
   letter: { id: string; paper_code: string; kind: string; number: string | null; subject: string; annulled: boolean };

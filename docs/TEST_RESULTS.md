@@ -6,6 +6,9 @@
   conserva código y carpeta, retiro bloqueado con relación confirmada, código liberado reutilizado). `pytest tests`: **27 aprobadas**.
 - Anexo que amplía otro archivo (migración 0014, dentro de `test_annex_files_later`): vínculo al principal y entre anexos, ciclo
   rechazado, el principal no amplía, el reemplazo conserva y redirige vínculos. **27 aprobadas**; captura sin errores de página.
+- Archivos grandes: límite 2 GB por archivo (archivo sintético de 300 MB guardado). Partes para lectura: `test_reading_parts_split`
+  (rangos continuos, cada parte bajo el límite, original intacto) y `test_reading_parts_api` con la API de pruebas en
+  `READ_PART_MB=1` (panel, descarga, expediente ZIP con partes). **29 aprobadas** (pytest tests).
 
 - `pytest tests` (API :8001, base `sigeda_test`): **26 aprobadas**. Nueva `test_annex_points`: rutas de carpeta conservadas
   (y saneadas: `../../` se elimina), panel con requerimiento y puntos, relación manual confirmada, validaciones 422, revisión en

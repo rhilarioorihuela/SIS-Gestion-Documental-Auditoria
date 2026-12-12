@@ -10,11 +10,12 @@ import docx
 import openpyxl
 import pymupdf
 
-MAX_ARCHIVE_ENTRIES = 350
-MAX_ARCHIVE_TOTAL = 128 * 1024 * 1024
-MAX_ENTRY = 64 * 1024 * 1024
-MAX_PAGES = 150
-MAX_CHARS = 1_000_000
+# Límites amplios para expedientes grandes; la relación de compresión sigue protegiendo de archivos «bomba».
+MAX_ARCHIVE_ENTRIES = 5000
+MAX_ARCHIVE_TOTAL = 4 * 1024 * 1024 * 1024
+MAX_ENTRY = 2 * 1024 * 1024 * 1024
+MAX_PAGES = 5000
+MAX_CHARS = 30_000_000
 
 
 def archive_name(entry):
@@ -97,7 +98,7 @@ def with_stamps(recognized, text):
 def pdf_parts(path):
     with pymupdf.open(path, filetype="pdf") as pdf:
         if pdf.needs_pass or len(pdf) > MAX_PAGES:
-            raise ValueError("PDF cifrado o con más páginas que el límite de demostración.")
+            raise ValueError(f"PDF cifrado o con más de {MAX_PAGES} páginas.")
         for page in pdf:
             text = page.get_text().strip()
             anchor = f"Página {page.number + 1}"

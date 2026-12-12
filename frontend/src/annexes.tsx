@@ -1,6 +1,6 @@
-import { Check, ChevronRight, CornerDownRight, ExternalLink, FileText, Folder, FolderUp, Link2, Loader2, Paperclip, Plus, RefreshCw, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
+import { Check, ChevronRight, CornerDownRight, Download, ExternalLink, FileText, Folder, FolderUp, Link2, Loader2, Paperclip, Plus, RefreshCw, Scissors, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { AnnexFile, AnnexPanel, AnnexRelation, AnnexRelationType, Client, FileFetcher, Receipt } from './api';
+import type { AnnexFile, AnnexPanel, AnnexRelation, AnnexRelationType, Client, FileFetcher, ReadingParts, Receipt } from './api';
 import { json, withRetry } from './api';
 import { fileSize } from './incoming';
 import { Message, Modal, displayDate } from './ui';
@@ -188,7 +188,7 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
         {[...folders.entries()].map(([folder, entries]) => <details key={folder || '_'} open={folders.size <= 12}>
           <summary>{folder ? <><Folder size={15} /><span className="folder-path">{folder.split('/').join(' / ')}</span></> : <><FileText size={15} /><span>Archivos sin carpeta</span></>}
             <span className="muted">({entries.length})</span></summary>
-          {entries.map((file) => <FileRow key={file.document_id} file={file} panel={panel} points={points} canRelate={canRelate} canEdit={canEdit && !uploading}
+          {entries.map((file) => <FileRow key={file.document_id} file={file} tools={{ api, base, fetchFile }} panel={panel} points={points} canRelate={canRelate} canEdit={canEdit && !uploading}
             replace={(upload) => fileAction(() => {
               const body = new FormData(); body.append('file', upload);
               return api(`${path}/${file.occurrence_id}/replace`, { method: 'POST', body });
@@ -214,8 +214,8 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
 
 type Points = Map<string, { id: string; numeral: string; summary: string; text: string; code: string }>;
 
-function FileRow({ file, panel, points, canRelate, canEdit, replace, retire, complement, open, review, add }: {
-  file: AnnexFile; panel: AnnexPanel; points: Points; canRelate: boolean; canEdit: boolean; open: () => void;
+function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, retire, complement, open, review, add }: {
+  file: AnnexFile; tools: PartTools; panel: AnnexPanel; points: Points; canRelate: boolean; canEdit: boolean; open: () => void;
   replace: (upload: File) => void; retire: () => void; complement: (target: string | null) => void;
   review: (relations: AnnexRelation[], state: AnnexRelation['state']) => void;
   add: (body: { request_id: string; item_id: string | null; relation_type: AnnexRelationType; justification: string }) => Promise<void>;
@@ -237,6 +237,7 @@ function FileRow({ file, panel, points, canRelate, canEdit, replace, retire, com
           <button className="link-button small-link danger-text" onClick={retire} title="Retirar el archivo (libera su código)"><Trash2 size={12} /> Retirar</button>
         </span>}</span>
       {file.description && <span className="annex-description">{file.description}</span>}
+      {file.reading_parts && <ReadingPartsLine file={file} initial={file.reading_parts} tools={tools} />}
       <div className="annex-chips">
         {file.complements && <span className="annex-chip extends" title="Este anexo amplía o detalla ese archivo del mismo documento">
           <CornerDownRight size={12} />Amplía <strong>{file.complements.paper_code}</strong>
@@ -315,4 +316,44 @@ function ByPoint({ panel, open }: { panel: AnnexPanel; open: (documentId: string
     })}
     {(byItem.get(`sin|${request.id}`) || []).length > 0 && <p className="muted">No determinados: {(byItem.get(`sin|${request.id}`) || []).length} archivo(s).</p>}
   </section>)}</div>;
+}
+
+type PartTools = { api: Client; base: string; fetchFile: FileFetcher };
+
+/** Partes para lectura de un PDF grande: el original queda intacto; estas copias por páginas son las que lee una IA. */
+function ReadingPartsLine({ file, initial, tools }: { file: AnnexFile; initial: ReadingParts; tools: PartTools }) {
+  const [state, setState] = useState<ReadingParts>(initial);
+  const [error, setError] = useState('');
+  const path = `${tools.base}/documents/${file.document_id}/reading-parts`;
+  useEffect(() => {
+    if (state.state !== 'pendiente' && state.state !== 'generando') return;
+    const timer = setTimeout(() => tools.api<ReadingParts>(path).then(setState).catch((reason: Error) => setError(reason.message)),
+      state.state === 'pendiente' ? 300 : 5000);
+    return () => clearTimeout(timer);
+  }, [state, path, tools]);
+  async function save(n: number, first: number, last: number) {
+    setError('');
+    try {
+      const url = URL.createObjectURL(await tools.fetchFile(`${path}/${n}`));
+      const link = document.createElement('a');
+      const stem = `${file.paper_code ? `${file.paper_code} - ` : ''}${file.name.replace(/\.pdf$/i, '')}`;
+      link.href = url; link.download = `${stem}_parte-${n}-de-${state.parts?.length}_pags-${first}-${last}.pdf`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60 * 1000);
+    } catch (reason) { setError((reason as Error).message); }
+  }
+  return <div className="annex-parts">
+    <Scissors size={13} /><strong>Partes para lectura</strong>
+    {state.state === 'listo' && state.parts ? <>
+      <span className="muted">({state.pages} págs.; el original no cambia)</span>
+      {state.parts.map((part) => <button key={part.n} className="link-button small-link" title="Descargar esta parte"
+        onClick={() => save(part.n, part.first, part.last)}>
+        <Download size={12} /> Parte {part.n} · págs. {part.first}–{part.last} · {fileSize(part.size)}</button>)}
+    </> : state.state === 'error' ? <>
+      <span className="danger-text">No se pudo dividir: {state.detail}</span>
+      <button className="link-button small-link" onClick={() => tools.api<ReadingParts>(`${path}/retry`, { method: 'POST' }).then(setState)
+        .catch((reason: Error) => setError(reason.message))}>Reintentar</button>
+    </> : <span className="muted"><Loader2 size={12} className="spin" /> Preparando partes de menos de 200 MB… (puede tardar unos minutos)</span>}
+    {error && <span className="danger-text">{error}</span>}
+  </div>;
 }
