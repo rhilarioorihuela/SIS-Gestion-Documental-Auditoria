@@ -296,3 +296,83 @@ input::placeholder { font-weight: 400; }
 .sheet-sections { display: grid; gap: 16px; }
 .sheet-sections > .card { margin: 0; }
 .card-content { padding: 0 18px 16px; }
+
+/* Documentos relacionados y ampliaciones ------------------------------------------------------------ */
+.related-group { display: contents; }
+.related-editor { display: grid; gap: 10px; }
+.related-row { display: grid; grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) auto; gap: 10px; align-items: end;
+  padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fbfcfe; }
+.related-row .related-cited { grid-column: 1 / -1; font-size: 12px; }
+.related-editor > .link-button { justify-self: start; display: inline-flex; align-items: center; gap: 4px; }
+.related-fieldset { max-height: none; }
+.form-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.extension-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+.extension-table th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 4px; border-bottom: 1px solid var(--border); }
+.extension-table td { padding: 7px 4px; border-bottom: 1px solid var(--border); }
+.extension-table a { color: var(--azul-cat); }
+@media (max-width: 720px) { .related-row, .form-grid.four { grid-template-columns: 1fr; } }
+
+/* Documento recibido: anexos del envío */
+.annex-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; }
+.annex-actions label.button { cursor: pointer; }
+.annex-progress { display: flex; align-items: center; gap: 6px; color: var(--azul-cat); font-size: 13px; }
+.annex-list { list-style: none; margin: 6px 0 10px; padding: 0; max-height: 320px; overflow: auto; border: 1px solid #e2e2e2; border-radius: 6px; }
+.annex-list li { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto auto 28px; align-items: center; gap: 8px;
+  padding: 6px 10px; border-bottom: 1px solid #efefef; font-size: 13px; }
+.annex-list li:last-child { border-bottom: 0; }
+.annex-list .file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.annex-order { color: var(--rojo); font-weight: 600; }
+.annex-warning { display: inline-flex; align-items: center; gap: 4px; color: #9a5b00; background: #fff4df; border-radius: 4px; padding: 2px 6px; font-size: 12px; }
+.listed-annexes { margin: 4px 0 8px; font-size: 13px; }
+.listed-annexes summary { cursor: pointer; color: var(--azul-cat); }
+.listed-annexes ol { margin: 6px 0 0 18px; }
+
+/* Anexos y puntos (fase 2) */
+.annex-open { margin-top: 4px; align-self: flex-start; }
+.annex-panel { display: flex; flex-direction: column; gap: 10px; }
+.annex-subject { margin: 0; }
+.annex-summary { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 12px; background: #f6f7f9; border-radius: 6px; font-size: 13px; }
+.annex-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.annex-progress-bar { display: flex; align-items: center; gap: 10px; flex: 1; font-size: 13px; color: var(--azul-cat); }
+.annex-progress-bar progress { flex: 1; max-width: 260px; height: 8px; }
+.annex-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.annex-filters .annex-search { flex: 1; min-width: 220px; }
+.segmented { display: inline-flex; border: 1px solid #cfd6e2; border-radius: 6px; overflow: hidden; }
+.segmented button { border: 0; background: #fff; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; color: #333; }
+.segmented button + button { border-left: 1px solid #cfd6e2; }
+.segmented button.active { background: var(--azul-cat); color: #fff; }
+.annex-tree details { border: 1px solid #e3e6ea; border-radius: 6px; margin-bottom: 6px; }
+.annex-tree summary { display: flex; align-items: center; gap: 6px; padding: 7px 10px; cursor: pointer; background: #fafbfc; font-size: 13px; font-weight: 600; }
+.annex-tree summary svg { color: #c99400; flex: none; }
+.folder-path { overflow-wrap: anywhere; }
+.annex-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 8px; padding: 8px 10px; border-top: 1px solid #eef0f2; }
+.annex-row.main { background: #fff8f7; }
+.annex-code { color: var(--rojo); font-weight: 600; font-size: 12.5px; padding-top: 2px; }
+.annex-body { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.annex-name { display: inline-flex; gap: 4px; align-items: center; text-align: left; overflow-wrap: anywhere; font-size: 13.5px; }
+.annex-meta { font-size: 12px; }
+.annex-description { font-size: 12.5px; color: #444; }
+.annex-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; margin-top: 2px; }
+.annex-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 12px; font-size: 12px; border: 1px solid; }
+.annex-chip em { font-style: normal; opacity: .8; }
+.annex-chip button { border: 0; background: transparent; cursor: pointer; padding: 1px 3px; display: inline-flex; color: inherit; border-radius: 8px; }
+.annex-chip button:hover { background: rgba(0, 0, 0, .08); }
+.annex-chip.propuesta { border-style: dashed; border-color: var(--azul-cat); color: #0b3a8c; background: #eef4fd; }
+.annex-chip.confirmada { border-color: #7aa22a; color: #3d5a0b; background: #f2f8e6; }
+.annex-chip.rechazada { border-color: #c9c9c9; color: #888; background: #f5f5f5; text-decoration: line-through; }
+.annex-chip.undetermined.propuesta { border-color: #c99400; color: #7a5a00; background: #fff8e5; }
+.annex-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.annex-add select:first-child { min-width: 320px; max-width: 100%; }
+.annex-points section { margin-bottom: 12px; }
+.annex-points h4 { margin: 6px 0; color: var(--titulo-card); }
+.annex-points details { border-bottom: 1px solid #eef0f2; }
+.annex-points summary { display: flex; align-items: center; gap: 6px; padding: 6px 4px; cursor: pointer; font-size: 13px; list-style: none; }
+.annex-points details[open] summary svg { transform: rotate(90deg); }
+.annex-points ul { margin: 0 0 8px 26px; padding: 0; list-style: none; font-size: 12.5px; }
+.annex-points li { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.annex-count { margin-left: auto; font-size: 12px; color: #3d5a0b; white-space: nowrap; }
+.annex-count.empty { color: var(--rojo); }
+.annex-chips .small-link { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.annex-hint { font-size: 12px; max-width: 560px; }
+.annex-file-actions { display: inline-flex; gap: 10px; margin-left: 12px; }
+.annex-file-actions .small-link { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }

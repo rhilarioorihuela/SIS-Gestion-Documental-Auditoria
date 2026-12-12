@@ -230,6 +230,7 @@ def inspect_index(book):
 
 # --- Matriz de correspondencia ------------------------------------------------------------------
 CHANNEL_RULES = (
+    (r"casilla", "Casilla Electrónica - CGR"),  # medio oficial de notificación de la CGR
     (r"whats\s*app", "WhatsApp"), (r"drive", "Enlace de Google Drive"),
     (r"mesa de partes virtual", "Mesa de partes virtual"), (r"mesa de partes presencial|presencial", "Mesa de partes presencial"),
     (r"\bsgd\b", "SGD virtual"), (r"correo|e-?mail", "Correo electrónico"),

@@ -1,5 +1,5 @@
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import hashlib
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, func, select, update
 
-from . import models as m, papers, schemas as s
+from . import models as m, papers, schemas as s, vigencia
 from .security import Account, Scope, account, authorized, current_user
 
 api = APIRouter(prefix="/api/v1")
@@ -88,6 +88,7 @@ def sync_due_dates(ctx):
         if request.explicit_due is None:
             request.original_due = business_due(notified[request.id], request.business_days, days)
         request.calendar_version = current.calendar_version
+        chain_extensions(ctx, request, days)
     current.calendar_key = key
 
 
@@ -173,11 +174,31 @@ def letter_files(ctx, letter_ids):
 
 @audits.post("/correspondence/{letter_id}/annul")
 def annul_letter(letter_id: str, data: s.AnnulInput, ctx: Access):
+    from .letters import clear_extension  # importación diferida: letters depende de este módulo
+
     letter = ctx.get(m.Correspondence, letter_id)
+    if letter.annulled:
+        raise HTTPException(409, "La comunicación ya está anulada.")
+    blockers = vigencia.annulment_blockers(ctx, letter)
+    if blockers:
+        raise HTTPException(409, f"No se puede anular {vigencia.label(letter)} porque " + "; ".join(blockers)
+                            + ". Anule o desvincule primero esos documentos.")
     code = letter.paper_code
+    release_antecedents(ctx, letter, code)
+    clear_extension(ctx, letter)  # un oficio de ampliación anulado deja de ampliar plazos
     papers.annul_letter(ctx, letter, data.reason)
     log(ctx, "comunicacion_anulada", letter.id, code=code, reason=data.reason)
     return row(letter)
+
+
+def release_antecedents(ctx, letter, code):
+    """Quien solo lo citaba como antecedente pierde ese vínculo; queda anotado en su historial."""
+    links = list(ctx.db.scalars(ctx.query(m.CorrespondenceLink).where(
+        m.CorrespondenceLink.target_id == letter.id, m.CorrespondenceLink.kind == vigencia.ANTECEDENT)))
+    for link in links:
+        log(ctx, "antecedente_retirado", link.source_id, code=code, reason=f"Se anuló el documento citado ({code})")
+        ctx.db.delete(link)
+    ctx.db.flush()
 
 
 @audits.post("/occurrences/{occurrence_id}/annul")
@@ -199,7 +220,7 @@ def create_letter(data: s.LetterInput, ctx: Access):
 
 @audits.post("/responses", status_code=201)
 def create_response(data: s.ResponseInput, ctx: Access):
-    requirements = [ctx.get(m.Request, str(value)) for value in dict.fromkeys(data.request_ids)]
+    requirements = [vigencia.ensure_active(ctx, ctx.get(m.Request, str(value))) for value in dict.fromkeys(data.request_ids)]
     letter_ids = {request.letter_id for request in requirements}
     letter = ctx.add(m.Correspondence, direction="recibida", created_by=ctx.user_id, **data.letter.model_dump())
     papers.assign(ctx, letter, papers.part_for(ctx, "recibida", letter_ids))
@@ -234,7 +255,7 @@ def stale(ctx, request_id, item_id=None):
 
 # --- Requerimientos y plazos -------------------------------------------------------------------
 def deadline(request, extensions, date_now):
-    grants = [ext for ext in extensions if ext["decision"] == "concedida" and ext["effective"]
+    grants = [ext for ext in extensions if ext["decision"] in m.GRANTS and ext["granted_due"] and ext["effective"]
               and ext["effective"] <= date_now]
     active = max(grants, key=lambda ext: (ext["effective"], ext["created"])) if grants else None
     due = active["granted_due"] if active else request["original_due"]
@@ -277,9 +298,12 @@ def request_view(ctx, request, with_items=False):
             [item["id"] for item in result["items"]])), "item_id")
         for item in result["items"]:
             item["requirements"] = [entry["text"] for entry in requirements.get(item["id"], [])]
-        links = listing(ctx, m.CorrespondenceLink, m.CorrespondenceLink.target_id == request.letter_id)
+        links = listing(ctx, m.CorrespondenceLink, m.CorrespondenceLink.target_id == request.letter_id,
+                        m.CorrespondenceLink.kind.not_in(("solicita_ampliacion", "referencia")))  # pedir plazo no es responder
         responses = {letter["id"]: letter for letter in listing(
-            ctx, m.Correspondence, m.Correspondence.id.in_([link["source_id"] for link in links]))}
+            ctx, m.Correspondence, m.Correspondence.id.in_([link["source_id"] for link in links]),
+            m.Correspondence.direction == "recibida", m.Correspondence.annulled.is_(False))}
+        links = [link for link in links if link["source_id"] in responses]
         receipts = grouped(listing(ctx, m.Receipt, m.Receipt.letter_id.in_(list(responses))), "letter_id")
         due = result["due"]
         result["responses"] = []
@@ -295,7 +319,7 @@ def request_view(ctx, request, with_items=False):
 
 @audits.get("/requests")
 def requests(ctx: Access):
-    views = request_views(ctx, ctx.db.scalars(ctx.query(m.Request)))
+    views = request_views(ctx, ctx.db.scalars(vigencia.active_requests(ctx)))
     return sorted(views, key=lambda view: ((view["letter"] or {}).get("issued") or datetime.max.date(),
                                            view["legacy_code"] or ""))
 
@@ -352,8 +376,10 @@ def validate_parent(ctx, request_id, parent_id, item_id=None):
 
 @audits.post("/requests/{request_id}/items", status_code=201)
 def add_item(request_id: str, data: s.ItemInput, ctx: Access):
-    if ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == request_id).with_for_update()) is None:
+    request = ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == request_id).with_for_update())
+    if request is None:
         raise HTTPException(404, "Requerimiento no disponible.")
+    vigencia.ensure_active(ctx, request)
     parent_id = str(data.parent_id) if data.parent_id else None
     validate_parent(ctx, request_id, parent_id)
     position = ctx.db.scalar(select(func.max(m.Item.position)).where(
@@ -370,7 +396,7 @@ def add_item(request_id: str, data: s.ItemInput, ctx: Access):
 def edit_item(item_id: str, data: s.ItemEdit, ctx: Access):
     """Corrige un numeral: guarda la versión anterior en el propio numeral y el motivo en la bitácora."""
     item = ctx.get(m.Item, item_id)
-    ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == item.request_id).with_for_update())
+    vigencia.ensure_active(ctx, ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == item.request_id).with_for_update()))
     ctx.db.refresh(item)
     parent_id = str(data.parent_id) if data.parent_id else None
     validate_parent(ctx, item.request_id, parent_id, item.id)
@@ -399,7 +425,7 @@ def differences(before, after):
 def remove_item(item_id: str, data: s.AnnulInput, ctx: Access):
     """Quita un numeral registrado por error. Si ya tiene evidencia o evaluaciones, se corrige en lugar de quitarse."""
     item = ctx.get(m.Item, item_id)
-    ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == item.request_id).with_for_update())
+    vigencia.ensure_active(ctx, ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == item.request_id).with_for_update()))
     if ctx.db.scalar(ctx.query(m.Item).where(m.Item.parent_id == item.id).limit(1)) is not None:
         raise HTTPException(409, "Primero quite los numerales que dependen de este.")
     for table in (m.Evidence, m.Assessment):
@@ -418,6 +444,7 @@ def notify(request_id: str, data: s.NotificationInput, ctx: Access):
     request = ctx.db.scalar(ctx.query(m.Request).where(m.Request.id == request_id).with_for_update())
     if request is None:
         raise HTTPException(404, "Requerimiento no disponible.")
+    vigencia.ensure_active(ctx, request)
     letter = ctx.get(m.Correspondence, request.letter_id)
     if letter.issued and data.effective < letter.issued:
         raise HTTPException(422, "La fecha de notificación es anterior a la emisión.")
@@ -454,12 +481,30 @@ def apply_due(ctx, request, effective):
     days, _ = audit_calendar(ctx, calendar_)
     request.original_due = request.explicit_due or business_due(effective, request.business_days, days)
     request.calendar_version = calendar_.calendar_version
+    chain_extensions(ctx, request, days)
+
+
+def chain_extensions(ctx, request, holidays):
+    """Recalcula en orden las ampliaciones concedidas por días.
+
+    Cada una cuenta sus días hábiles desde el día siguiente al vencimiento vigente antes de ella (base_due):
+    el plazo original o el que dejó la ampliación anterior. Las registradas a mano conservan su fecha.
+    """
+    extensions = ctx.db.scalars(ctx.query(m.Extension).where(m.Extension.request_id == request.id))
+    current = request.original_due
+    for extension in sorted(extensions, key=lambda ext: (ext.effective or date.max, ext.created or m.now())):
+        if extension.decision not in m.GRANTS:
+            continue
+        if extension.days:
+            extension.base_due = current
+            extension.granted_due = business_due(current, extension.days, holidays)
+        current = extension.granted_due or current
 
 
 @audits.post("/requests/{request_id}/extensions", status_code=201)
 def extend(request_id: str, data: s.ExtensionInput, ctx: Access):
-    request = ctx.get(m.Request, request_id)
-    if data.decision == "concedida":
+    request = vigencia.ensure_active(ctx, ctx.get(m.Request, request_id))
+    if data.decision in m.GRANTS:
         if not data.effective or not data.granted_due or request.original_due is None:
             raise HTTPException(422, "La concesión requiere notificación, vencimiento y plazo original.")
         if data.granted_due < max(data.effective, request.original_due):
@@ -497,6 +542,7 @@ def office_evidence(request_id: str, ctx: Access):
 
 
 def create_evidence(ctx, request_id, item_id, data):
+    vigencia.ensure_active(ctx, ctx.get(m.Request, request_id))
     document = ctx.get(m.Document, str(data.document_id))
     if data.chunk_id:
         chunk = ctx.get(m.Chunk, str(data.chunk_id))
@@ -524,6 +570,7 @@ def add_office_evidence(request_id: str, data: s.EvidenceInput, ctx: Access):
 @audits.put("/evidence/{relation_id}")
 def review_evidence(relation_id: str, data: s.EvidenceEdit, ctx: Access):
     relation = ctx.get(m.Evidence, relation_id)
+    vigencia.ensure_active(ctx, ctx.get(m.Request, relation.request_id))
     relation.state, relation.justification = data.state, data.justification
     relation.reviewer_id = ctx.user_id if data.state != "propuesta" else None
     stale(ctx, relation.request_id, relation.item_id)
@@ -542,6 +589,7 @@ def assess(item_id: str, data: s.AssessmentInput, ctx: Access):
     item = ctx.db.scalar(ctx.query(m.Item).where(m.Item.id == item_id).with_for_update())
     if item is None:
         raise HTTPException(404, "Numeral no disponible.")
+    vigencia.ensure_active(ctx, ctx.get(m.Request, item.request_id))
     confirmed = listing(ctx, m.Evidence, m.Evidence.item_id == item_id, m.Evidence.state == "confirmada")
     if data.coverage in ("completa", "parcial") and not confirmed:
         raise HTTPException(422, "Confirme al menos una relación de evidencia antes de registrar cobertura.")
@@ -577,7 +625,7 @@ def evidence_counts(ctx):
 def matrix(ctx: Access):
     views = {view["id"]: view for view in requests(ctx)}
     order = {request_id: index for index, request_id in enumerate(views)}
-    items = sorted(listing(ctx, m.Item), key=lambda item: (order.get(item["request_id"], 0), item["position"]))
+    items = sorted(listing(ctx, m.Item, m.Item.request_id.in_(list(views))), key=lambda item: (order.get(item["request_id"], 0), item["position"]))
     requirements = grouped(listing(ctx, m.ItemRequirement), "item_id")
     latest = latest_assessments(ctx)
     counts = evidence_counts(ctx)
@@ -598,16 +646,18 @@ def matrix(ctx: Access):
 @audits.get("/dashboard")
 def dashboard(ctx: Access):
     directions = dict(ctx.db.execute(
-        select(m.Correspondence.direction, func.count()).where(m.Correspondence.audit_id == ctx.audit_id)
+        select(m.Correspondence.direction, func.count()).where(m.Correspondence.audit_id == ctx.audit_id,
+                                                              m.Correspondence.annulled.is_(False))
         .group_by(m.Correspondence.direction)
     ).all())
     documents = dict(ctx.db.execute(
-        select(m.Document.status, func.count()).where(m.Document.audit_id == ctx.audit_id).group_by(m.Document.status)
+        select(m.Document.status, func.count()).where(m.Document.audit_id == ctx.audit_id, vigencia.visible_document())
+        .group_by(m.Document.status)
     ).all())
     jobs = dict(ctx.db.execute(
         select(m.Job.status, func.count()).where(m.Job.audit_id == ctx.audit_id).group_by(m.Job.status)
     ).all())
-    item_ids = list(ctx.db.scalars(ctx.query(m.Item).with_only_columns(m.Item.id)))
+    item_ids = list(ctx.db.scalars(vigencia.active_items(ctx).with_only_columns(m.Item.id)))
     latest = latest_assessments(ctx)
     cover = Counter(
         latest[item_id]["coverage"] if item_id in latest and not latest[item_id]["stale"]
@@ -615,9 +665,11 @@ def dashboard(ctx: Access):
         for item_id in item_ids
     )
     historic = Counter(status or "sin_estado" for status in ctx.db.scalars(
-        ctx.query(m.Item).with_only_columns(m.Item.legacy_status)))
+        vigencia.active_items(ctx).with_only_columns(m.Item.legacy_status)))
     relations = dict(ctx.db.execute(
-        select(m.Evidence.state, func.count()).where(m.Evidence.audit_id == ctx.audit_id).group_by(m.Evidence.state)
+        select(m.Evidence.state, func.count()).where(m.Evidence.audit_id == ctx.audit_id,
+                                                     m.Evidence.request_id.in_(vigencia.active_request_ids(ctx)))
+        .group_by(m.Evidence.state)
     ).all())
     reqs = requests(ctx)
     date_now = today()

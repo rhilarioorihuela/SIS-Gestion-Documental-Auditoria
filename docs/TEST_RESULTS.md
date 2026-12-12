@@ -1,5 +1,52 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: anexos y puntos (fase 2)
+
+- Archivos posteriores: `test_annex_files_later` (agregar con código siguiente, recuperar carpeta sin duplicar, reemplazo que
+  conserva código y carpeta, retiro bloqueado con relación confirmada, código liberado reutilizado). `pytest tests`: **27 aprobadas**.
+
+- `pytest tests` (API :8001, base `sigeda_test`): **26 aprobadas**. Nueva `test_annex_points`: rutas de carpeta conservadas
+  (y saneadas: `../../` se elimina), panel con requerimiento y puntos, relación manual confirmada, validaciones 422, revisión en
+  bloque, evidencia visible en el punto, emitido sin panel, evidencia confirmada que bloquea la anulación.
+- Prueba real de la IA en la base de prueba con datos ficticios (3 puntos, 4 anexos en carpetas), Haiku: resolución que aprueba
+  el POI → P1 complementaria; informe SCI 2024 cuando se pedían 2024 y 2025 → P2 **parcial** (tras pedir la comparación
+  explícita de alcance); cuadro de personal → P3 directa; directorio → no determinada. US$ 0,0018 en total.
+- `npm run build` correcto; capturas en Edge de la lista, la vista por carpeta y la vista por punto.
+
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: correspondencia recibida (fase 1)
+
+- `pytest tests` (API :8001, base `sigeda_test`): **25 aprobadas**. Nuevas: `test_incoming_proposal_normalization` (relaciones
+  coherentes con el origen, ampliación pedida, recepción, correo sin número) y `test_incoming_shipment` (principal `C2.p.n` y
+  anexos `.1/.2` en el orden elegido; validaciones 422 de fecha, días sin oficio, relación incoherente y anexo ajeno; recepción
+  por Casilla; ampliación «solicitada» con 10 días que no duplica la respuesta; principal repetido 409 y anexo reenviado marcado;
+  complemento por correo; la respuesta bloquea anular el oficio; descarte).
+- `npm run build` correcto. Captura en Edge con un oficio ficticio en ADE-2026-1: Haiku propuso número, fecha, asunto,
+  remitente, «responde a» y «pide ampliar el plazo de» C1.1.2 con 10 días, puntos 1 y 2 y dos anexos mencionados
+  (US$ 0,001). Borrador descartado después.
+- Migración `0013` aplicada a `sigeda_test` y a la base de trabajo (respaldo previo `sigeda-antes-0013-20261211-173445`).
+- Corrección: un escaneo con sello de firma digital (mesa de partes) tenía poco texto digital y no pasaba por OCR; la IA solo veía el
+  sello. Ahora una página cubierta por una imagen con menos de 800 caracteres digitales se lee con OCR y conserva el texto del
+  sello (oficios, recibidos y buscador). Probado con el oficio real escaneado: el OCR obtiene número, fecha, asunto y referencia.
+  `pytest tests`: 25 aprobadas.
+
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: anulación completa
+
+- `pytest tests` (API :8001, base `sigeda_test`): **23 aprobadas**. Nueva `test_annulment_cleans_and_blocks`: el original
+  reiterado no se anula (409) y el reiterativo sí; tras anular, el oficio sale de requerimientos, matriz, repositorio, buscador
+  y tablero; su requerimiento no admite cambios (409) pero su ficha conserva puntos y archivo; el antecedente se retira con
+  historial; una respuesta de la entidad bloquea hasta anularla; no se registra respuesta a un oficio anulado.
+- `npm run build` correcto. En la base de trabajo (solo lectura): ADE-2026-2 pasa de 8 requerimientos, 136 puntos y
+  9 documentos visibles a 0; ADE-2026-1 sin cambios.
+
+## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: documentos relacionados y ampliación de plazo
+
+- `pytest tests` con la API de prueba (puerto 8001, base `sigeda_test`): **22 aprobadas**. Nuevas: separación de citas agrupadas y
+  propuesta de ampliación de la IA; oficio de ampliación (5 días desde el vencimiento del 9/11 → 16/11; validaciones de parcial,
+  de oficio sin plazo y de tipo; corrección con motivo → 19/11; segunda ampliación encadenada; anulación que recalcula; la
+  ampliación no cuenta como respuesta).
+- `npm run build`: correcto. Capturas en Edge de la revisión (documentos relacionados y campos de ampliación) y de la ficha.
+- Migración `0012` aplicada a `sigeda_test` y a la base de trabajo (respaldo previo `sigeda-antes-0012-20261211-144649`).
+
 ## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: ficha del oficio, correcciones y visor
 
 | Comprobación | Resultado |

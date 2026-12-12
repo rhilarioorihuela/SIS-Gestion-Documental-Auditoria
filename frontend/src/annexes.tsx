@@ -1,0 +1,296 @@
+import { Check, ChevronRight, ExternalLink, FileText, Folder, FolderUp, Loader2, Paperclip, Plus, RefreshCw, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { AnnexFile, AnnexPanel, AnnexRelation, AnnexRelationType, Client, FileFetcher, Receipt } from './api';
+import { json, withRetry } from './api';
+import { fileSize } from './incoming';
+import { Message, Modal, displayDate } from './ui';
+import { openInNewTab } from './viewer';
+
+export const RELATION_TYPES: Record<AnnexRelationType, { label: string; hint: string }> = {
+  DIRECTA: { label: 'Directa', hint: 'Es lo que el punto pide' },
+  PARCIAL: { label: 'Parcial', hint: 'Atiende solo una parte del punto' },
+  COMPLEMENTARIA: { label: 'Complementaria', hint: 'Sustenta o amplía lo pedido' },
+  REFERENCIAL: { label: 'Referencial', hint: 'Solo menciona el tema' },
+  NO_DETERMINADA: { label: 'No determinada', hint: 'No se puede ubicar en un punto' },
+};
+const STATES = { propuesta: 'Propuesta de la IA', confirmada: 'Confirmada', rechazada: 'Rechazada' };
+type Filter = 'todos' | 'sin' | 'propuestas' | 'confirmados' | 'no_determinados';
+const PARALLEL = 3;  // anexos que la IA lee a la vez
+
+const folderOf = (file: AnnexFile) => file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
+const live = (file: AnnexFile) => file.relations.filter((relation) => relation.state !== 'rechazada');
+
+function matches(file: AnnexFile, filter: Filter, text: string) {
+  const relations = live(file);
+  const ok = filter === 'todos' || (filter === 'sin' && !relations.length && !file.main)
+    || (filter === 'propuestas' && relations.some((relation) => relation.state === 'propuesta'))
+    || (filter === 'confirmados' && relations.some((relation) => relation.state === 'confirmada'))
+    || (filter === 'no_determinados' && relations.some((relation) => relation.relation_type === 'NO_DETERMINADA'));
+  const needle = text.trim().toLowerCase();
+  return ok && (!needle || `${file.paper_code} ${file.path} ${file.description || ''}`.toLowerCase().includes(needle));
+}
+
+/**
+ * Anexos de un documento recibido: el árbol de carpetas con que llegó y a qué punto del requerimiento responde cada archivo.
+ * La IA propone (lectura escalonada) y el auditor confirma, rechaza o relaciona a mano.
+ */
+export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly, close }: {
+  api: Client; base: string; fetchFile: FileFetcher; letterId: string; receipt?: Receipt; readOnly: boolean; close: () => void;
+}) {
+  const path = `${base}/correspondence/${letterId}/annexes`;
+  const [panel, setPanel] = useState<AnnexPanel>();
+  const [error, setError] = useState('');
+  const [view, setView] = useState<'archivos' | 'puntos'>('archivos');
+  const [filter, setFilter] = useState<Filter>('todos');
+  const [text, setText] = useState('');
+  const [progress, setProgress] = useState<{ done: number; total: number; cost: number; current: string }>();
+  const [uploading, setUploading] = useState('');
+  const [notice, setNotice] = useState('');
+  const [failed, setFailed] = useState<File[]>([]);
+  const stop = useRef(false);
+  const load = () => api<AnnexPanel>(path).then(setPanel).catch((reason: Error) => setError(reason.message));
+  useEffect(() => { load(); }, [path]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  const points = useMemo(() => new Map((panel?.requests || []).flatMap((request) => request.items.map((item) =>
+    [item.id, { ...item, code: request.code }] as const))), [panel]);
+  if (!panel) return <Modal size="wide" title="Anexos" close={close}><div className="modal-body analyzing">
+    {error ? <Message value={error} /> : <><Loader2 className="spin" size={26} /><span>Cargando anexos…</span></>}</div></Modal>;
+
+  const files = panel.files;
+  const replace = (file: AnnexFile) => setPanel((current) => current && { ...current, files: current.files.map((entry) => entry.document_id === file.document_id ? file : entry) });
+  const pending = files.filter((file) => !file.main && !live(file).length);
+  const proposals = files.flatMap((file) => file.relations.filter((relation) => relation.state === 'propuesta'));
+  const sure = proposals.filter((relation) => relation.confidence === 'alta' && relation.relation_type !== 'NO_DETERMINADA');
+  const confirmed = files.filter((file) => file.relations.some((relation) => relation.state === 'confirmada')).length;
+  const canRelate = !readOnly && !panel.letter.annulled && panel.requests.some((request) => request.items.length);
+  const canEdit = !readOnly && !panel.letter.annulled;
+
+  /** Sube archivos o una carpeta completa, uno por uno; lo que ya estaba no se duplica (solo recupera su carpeta). */
+  async function addFiles(list: FileList | File[] | null) {
+    if (!list?.length) return;
+    const chosen = Array.from(list).filter((file) => !file.name.startsWith('.') && !['desktop.ini', 'thumbs.db'].includes(file.name.toLowerCase()))
+      .sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, 'es', { numeric: true }));
+    const count = { agregado: 0, ruta_actualizada: 0, ya_estaba: 0 } as Record<string, number>;
+    const problems: string[] = [];
+    const retry: File[] = [];
+    setError(''); setNotice(''); setFailed([]);
+    for (const [index, file] of chosen.entries()) {
+      setUploading(`Subiendo ${index + 1} de ${chosen.length}: ${file.webkitRelativePath || file.name}`);
+      try {
+        const body = new FormData(); body.append('file', file); body.append('path', file.webkitRelativePath || file.name);
+        if (receipt) body.append('receipt_id', receipt.id);  // la recepción elegida; si no, la más reciente
+        const result = await withRetry(() => api<{ status: string }>(`${path}/files`, { method: 'POST', body }));
+        count[result.status] = (count[result.status] || 0) + 1;
+      } catch (reason) { problems.push(`${file.name}: ${(reason as Error).message}`); retry.push(file); }
+    }
+    setUploading(''); setFailed(retry);
+    setNotice([count.agregado && `${count.agregado} archivo(s) agregados con código nuevo`,
+      count.ruta_actualizada && `${count.ruta_actualizada} ya estaban y recuperaron su carpeta`,
+      count.ya_estaba && `${count.ya_estaba} ya estaban sin cambios`].filter(Boolean).join(' · ') + '.');
+    if (problems.length) setError(`No se subieron ${problems.length} archivo(s). ${problems.slice(0, 3).join(' · ')}`);
+    await load();
+  }
+  async function fileAction(action: () => Promise<{ paper_code?: string; before?: string }>, message: (result: { paper_code?: string; before?: string }) => string) {
+    setError(''); setNotice('');
+    try { const result = await action(); setNotice(message(result)); await load(); }
+    catch (reason) { setError((reason as Error).message); }
+  }
+
+  async function classifyAll() {
+    const queue = [...pending];
+    if (!queue.length) return;
+    if (!confirm(`La IA (Claude Haiku) leerá el nombre, las carpetas y las primeras páginas de ${queue.length} anexo(s).\n`
+      + `Costo aproximado: US$ ${(queue.length * 0.0008).toFixed(3)}. ¿Continuar?`)) return;
+    stop.current = false; setError('');
+    let done = 0, cost = 0;
+    const problems: string[] = [];
+    setProgress({ done, total: queue.length, cost, current: '' });
+    const worker = async () => {
+      while (queue.length && !stop.current) {
+        const file = queue.shift()!;
+        setProgress((current) => current && { ...current, current: file.name });
+        try {
+          const result = await api<{ file: AnnexFile; cost_usd: number }>(`${path}/${file.document_id}/classify`, { method: 'POST' });
+          replace(result.file); cost += result.cost_usd || 0;
+        } catch (reason) { problems.push(`${file.paper_code || file.name}: ${(reason as Error).message}`); }
+        done += 1;
+        setProgress((current) => current && { ...current, done, cost });
+      }
+    };
+    await Promise.all(Array.from({ length: PARALLEL }, worker));
+    setProgress(undefined);
+    if (problems.length) setError(`No se pudieron leer ${problems.length} anexo(s). ${problems.slice(0, 3).join(' · ')}`);
+  }
+  async function review(relations: AnnexRelation[], state: AnnexRelation['state']) {
+    if (!relations.length) return;
+    setError('');
+    try { await api(`${path}/review`, json('POST', { ids: relations.map((relation) => relation.id), state })); await load(); }
+    catch (reason) { setError((reason as Error).message); }
+  }
+
+  const shown = files.filter((file) => matches(file, filter, text));
+  const folders = new Map<string, AnnexFile[]>();
+  shown.forEach((file) => folders.set(folderOf(file), [...(folders.get(folderOf(file)) || []), file]));
+
+  return <Modal size="wide" title={`Anexos de ${panel.letter.paper_code} · ${[panel.letter.kind, panel.letter.number].filter(Boolean).join(' ')}`} close={close}>
+    <div className="modal-body annex-panel">
+      <p className="muted annex-subject">{panel.letter.subject}</p>
+      <div className="annex-summary">
+        <span><strong>{files.length}</strong> archivos</span>
+        <span><strong>{confirmed}</strong> con relación confirmada</span>
+        <span><strong>{proposals.length}</strong> propuestas por revisar</span>
+        <span><strong>{pending.length}</strong> sin relacionar</span>
+        <span className="muted">Responde a: {panel.requests.length ? panel.requests.map((request) => `${request.code} (${request.items.length} puntos)`).join(', ') : 'ningún requerimiento con puntos'}</span>
+      </div>
+      {!panel.requests.length && <Message kind="info" value="Este documento no está vinculado como «Responde a» de un oficio con puntos. Vincúlelo desde su ficha («Corregir datos») para relacionar los anexos." />}
+      {error && <Message value={error} />}
+      {notice && <Message kind="info" value={notice} />}
+
+      {canEdit && <div className="annex-toolbar">
+        {uploading ? <p className="annex-progress"><Loader2 className="spin" size={15} /> {uploading}</p> : <>
+          <label className="button secondary compact"><Paperclip size={15} />Agregar archivos
+            <input type="file" multiple hidden onChange={(event) => { addFiles(event.target.files); event.target.value = ''; }} /></label>
+          <label className="button secondary compact"><FolderUp size={15} />Agregar carpeta
+            <input type="file" multiple hidden {...{ webkitdirectory: '' }} onChange={(event) => { addFiles(event.target.files); event.target.value = ''; }} /></label>
+          {failed.length > 0 && <button className="button primary compact" onClick={() => addFiles(failed)}>
+            <RefreshCw size={15} />Reintentar los {failed.length} que fallaron</button>}
+          <span className="muted annex-hint">{receipt ? `Se agregan a la recepción del ${displayDate(receipt.received)}${receipt.channel ? ` (${receipt.channel})` : ''}. ` : ''}Los nuevos toman el siguiente código. Si vuelve a subir una carpeta, lo que ya estaba no se duplica: solo recupera su ruta.</span>
+        </>}
+      </div>}
+
+      {canRelate && !uploading && <div className="annex-toolbar">
+        {progress ? <div className="annex-progress-bar">
+          <Loader2 className="spin" size={16} /><span>Leyendo con IA {progress.done} de {progress.total}{progress.current && `: ${progress.current}`} · US$ {progress.cost.toFixed(3)}</span>
+          <progress max={progress.total} value={progress.done} />
+          <button className="button secondary compact" onClick={() => { stop.current = true; }}><Square size={13} />Detener</button>
+        </div> : <>
+          {panel.ai && pending.length > 0 && <button className="button primary compact" onClick={classifyAll}>
+            <Sparkles size={15} />Relacionar con IA ({pending.length} sin relacionar · aprox. US$ {panel.estimate.usd.toFixed(3)})</button>}
+          {sure.length > 0 && <button className="button secondary compact" onClick={() => review(sure, 'confirmada')}>
+            <Check size={15} />Confirmar las {sure.length} propuestas de confianza alta</button>}
+        </>}
+      </div>}
+
+      <div className="annex-filters">
+        <div className="segmented">
+          <button className={view === 'archivos' ? 'active' : ''} onClick={() => setView('archivos')}>Por carpeta y archivo</button>
+          <button className={view === 'puntos' ? 'active' : ''} onClick={() => setView('puntos')}>Por punto del requerimiento</button>
+        </div>
+        {view === 'archivos' && <>
+          <input className="annex-search" placeholder="Buscar por código, carpeta, nombre o descripción" value={text} onChange={(event) => setText(event.target.value)} />
+          <select value={filter} onChange={(event) => setFilter(event.target.value as Filter)} aria-label="Filtrar">
+            <option value="todos">Todos</option><option value="sin">Sin relacionar</option><option value="propuestas">Propuestas por revisar</option>
+            <option value="confirmados">Confirmados</option><option value="no_determinados">No determinados</option></select>
+        </>}
+      </div>
+
+      {view === 'archivos' ? <div className="annex-tree">
+        {[...folders.entries()].map(([folder, entries]) => <details key={folder || '_'} open={folders.size <= 12}>
+          <summary>{folder ? <><Folder size={15} /><span className="folder-path">{folder.split('/').join(' / ')}</span></> : <><FileText size={15} /><span>Archivos sin carpeta</span></>}
+            <span className="muted">({entries.length})</span></summary>
+          {entries.map((file) => <FileRow key={file.document_id} file={file} panel={panel} points={points} canRelate={canRelate} canEdit={canEdit && !uploading}
+            replace={(upload) => fileAction(() => {
+              const body = new FormData(); body.append('file', upload);
+              return api(`${path}/${file.occurrence_id}/replace`, { method: 'POST', body });
+            }, (result) => `Se reemplazó el archivo: ${result.paper_code} ahora es «${upload.name}».`)}
+            retire={() => confirm(`¿Retirar ${file.paper_code} «${file.name}»? Su código quedará libre para el siguiente archivo.`)
+              && fileAction(() => api(`${path}/${file.occurrence_id}/retire`, { method: 'POST' }), (result) => `Se retiró ${result.paper_code}.`)}
+            open={() => openInNewTab(fetchFile, base, file.document_id).catch((reason: Error) => setError(reason.message))}
+            review={review} add={async (body) => {
+              setError('');
+              try { await api(`${path}/${file.document_id}/relations`, json('POST', body)); await load(); }
+              catch (reason) { setError((reason as Error).message); }
+            }} />)}
+        </details>)}
+        {!shown.length && <p className="muted">No hay archivos con ese filtro.</p>}
+      </div> : <ByPoint panel={panel} open={(id) => openInNewTab(fetchFile, base, id).catch((reason: Error) => setError(reason.message))} />}
+    </div>
+    <footer className="form-actions"><span className="spacer" /><button className="button secondary" onClick={close}>Cerrar</button></footer>
+  </Modal>;
+}
+
+type Points = Map<string, { id: string; numeral: string; summary: string; text: string; code: string }>;
+
+function FileRow({ file, panel, points, canRelate, canEdit, replace, retire, open, review, add }: {
+  file: AnnexFile; panel: AnnexPanel; points: Points; canRelate: boolean; canEdit: boolean; open: () => void;
+  replace: (upload: File) => void; retire: () => void;
+  review: (relations: AnnexRelation[], state: AnnexRelation['state']) => void;
+  add: (body: { request_id: string; item_id: string | null; relation_type: AnnexRelationType; justification: string }) => Promise<void>;
+}) {
+  const [adding, setAdding] = useState(false);
+  const [choice, setChoice] = useState('');
+  const [kind, setKind] = useState<AnnexRelationType>('DIRECTA');
+  return <div className={`annex-row${file.main ? ' main' : ''}`}>
+    <span className="mono annex-code">{file.paper_code || '—'}</span>
+    <div className="annex-body">
+      <button className="link-button annex-name" onClick={open} title="Abrir en pestaña nueva">{file.name}<ExternalLink size={12} /></button>
+      <span className="muted annex-meta">{file.main ? 'Documento principal · ' : ''}{fileSize(file.size)}
+        {file.status !== 'completo' && ` · lectura de texto: ${file.status}`}
+        {canEdit && !file.main && <span className="annex-file-actions">
+          <label className="link-button small-link" title="Cambiar por el archivo correcto (conserva el código)"><RefreshCw size={12} /> Reemplazar
+            <input type="file" hidden onChange={(event) => { const upload = event.target.files?.[0]; event.target.value = ''; if (upload) replace(upload); }} /></label>
+          <button className="link-button small-link danger-text" onClick={retire} title="Retirar el archivo (libera su código)"><Trash2 size={12} /> Retirar</button>
+        </span>}</span>
+      {file.description && <span className="annex-description">{file.description}</span>}
+      <div className="annex-chips">{file.relations.map((relation) => {
+        const point = relation.item_id ? points.get(relation.item_id) : undefined;
+        const type = relation.relation_type ? RELATION_TYPES[relation.relation_type] : undefined;
+        return <span key={relation.id} className={`annex-chip ${relation.state} ${relation.relation_type === 'NO_DETERMINADA' ? 'undetermined' : ''}`}
+          title={`${STATES[relation.state]}${relation.confidence ? ` · confianza ${relation.confidence}` : ''}${relation.justification ? `\n${relation.justification}` : ''}${point ? `\n${point.numeral}. ${point.text}` : ''}`}>
+          {relation.source === 'ia' && relation.state === 'propuesta' && <Sparkles size={12} />}
+          {point ? <><strong>{point.code} · {point.numeral}</strong> {point.summary}</> : <strong>Sin punto</strong>}
+          <em>{type?.label}{relation.confidence && relation.state === 'propuesta' ? ` · ${relation.confidence}` : ''}</em>
+          {canRelate && relation.state === 'propuesta' && <>
+            <button aria-label="Confirmar" title="Confirmar" onClick={() => review([relation], 'confirmada')}><Check size={13} /></button>
+            <button aria-label="Rechazar" title="Rechazar" onClick={() => review([relation], 'rechazada')}><X size={13} /></button></>}
+          {canRelate && relation.state !== 'propuesta' && <button aria-label="Volver a revisar" title="Volver a propuesta" onClick={() => review([relation], 'propuesta')}><Undo2 size={13} /></button>}
+        </span>;
+      })}
+        {canRelate && !adding && <button className="link-button small-link" onClick={() => setAdding(true)}><Plus size={13} /> Punto</button>}
+      </div>
+      {adding && <div className="annex-add">
+        <select value={choice} onChange={(event) => setChoice(event.target.value)} aria-label="Punto">
+          <option value="">— Elija el punto —</option>
+          {panel.requests.map((request) => <optgroup key={request.id} label={`${request.code} · ${request.label}`}>
+            {request.items.map((item) => <option key={item.id} value={`${request.id}|${item.id}`}>{item.numeral}. {item.summary}</option>)}
+            <option value={`${request.id}|`}>No determinada (sin punto)</option>
+          </optgroup>)}
+        </select>
+        <select value={kind} onChange={(event) => setKind(event.target.value as AnnexRelationType)} aria-label="Tipo de relación">
+          {(Object.keys(RELATION_TYPES) as AnnexRelationType[]).filter((key) => key !== 'NO_DETERMINADA').map((key) =>
+            <option key={key} value={key} title={RELATION_TYPES[key].hint}>{RELATION_TYPES[key].label}</option>)}</select>
+        <button className="button primary compact" disabled={!choice} onClick={async () => {
+          const [request, item] = choice.split('|');
+          await add({ request_id: request, item_id: item || null, relation_type: item ? kind : 'NO_DETERMINADA', justification: '' });
+          setAdding(false); setChoice('');
+        }}>Guardar</button>
+        <button className="button secondary compact" onClick={() => setAdding(false)}>Cancelar</button>
+      </div>}
+    </div>
+  </div>;
+}
+
+/** Vista por punto: qué archivos responden a cada numeral, y cuáles no tienen ninguno. */
+function ByPoint({ panel, open }: { panel: AnnexPanel; open: (documentId: string) => void }) {
+  const byItem = new Map<string, { file: AnnexFile; relation: AnnexRelation }[]>();
+  panel.files.forEach((file) => live(file).forEach((relation) => {
+    const key = relation.item_id || `sin|${relation.request_id}`;
+    byItem.set(key, [...(byItem.get(key) || []), { file, relation }]);
+  }));
+  return <div className="annex-points">{panel.requests.map((request) => <section key={request.id}>
+    <h4>{request.code} · {request.label}</h4>
+    {request.items.map((item) => {
+      const entries = byItem.get(item.id) || [];
+      return <details key={item.id} open={entries.length > 0 && entries.length <= 6}>
+        <summary><ChevronRight size={14} /><strong>{item.numeral}.</strong> <span title={item.text}>{item.summary}</span>
+          <span className={`annex-count ${entries.length ? '' : 'empty'}`}>{entries.length ? `${entries.length} archivo(s)` : 'Sin documentos'}</span></summary>
+        <ul>{entries.map(({ file, relation }) => <li key={relation.id}>
+          <span className="mono">{file.paper_code}</span>
+          <button className="link-button" onClick={() => open(file.document_id)}>{file.path}</button>
+          <em>{relation.relation_type ? RELATION_TYPES[relation.relation_type].label : ''} · {STATES[relation.state].toLowerCase()}</em>
+        </li>)}</ul>
+      </details>;
+    })}
+    {(byItem.get(`sin|${request.id}`) || []).length > 0 && <p className="muted">No determinados: {(byItem.get(`sin|${request.id}`) || []).length} archivo(s).</p>}
+  </section>)}</div>;
+}

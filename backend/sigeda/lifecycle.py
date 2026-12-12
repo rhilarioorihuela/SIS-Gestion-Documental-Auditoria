@@ -157,6 +157,8 @@ def correspondence_summary(ctx):
               & (m.Correspondence.id == m.CorrespondenceLink.source_id))
         .outerjoin(m.Receipt, (m.Receipt.audit_id == m.Correspondence.audit_id) & (m.Receipt.letter_id == m.Correspondence.id))
         .where(m.CorrespondenceLink.audit_id == ctx.audit_id, m.CorrespondenceLink.target_id.in_(letters),
+               m.Correspondence.direction == "recibida",  # solo lo que envía la entidad cuenta como respuesta
+               m.CorrespondenceLink.kind.not_in(("solicita_ampliacion", "referencia")),  # pedir plazo no es responder
                m.Correspondence.annulled.is_(False))):
         answers[target] = "completa" if completeness == "completa" or answers.get(target) == "completa" else "parcial"
     pending = []

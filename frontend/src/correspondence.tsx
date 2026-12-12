@@ -1,12 +1,15 @@
 import { ArrowLeft, Ban, CalendarPlus, Download, FileUp, ListPlus, Plus, Search } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import type {
-  Assessment, DocumentDetail, DocumentRecord, DraftList, Evidence, Item, Letter, LetterDraft, MatrixRow, Receipt, RequestRecord,
+  Assessment, DocumentDetail, DocumentRecord, DraftList, Evidence, IncomingDraft, IncomingDraftList, Item, Letter, LetterDraft, MatrixRow,
+  Receipt, RequestRecord,
 } from './api';
 import { json } from './api';
 import type { PageContext } from './pages';
 import { UploadDialog, DownloadButton } from './repository';
 import { OutgoingDialog, PendingDrafts } from './outgoing';
+import { IncomingDialog } from './incoming';
+import { AnnexDialog } from './annexes';
 import { ItemDialog, RemoveItemDialog } from './items';
 import { DocumentViewer, canPreview } from './viewer';
 import type { ViewableFile } from './viewer';
@@ -35,19 +38,20 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
   const [query, setQuery] = useState('');
   const [part, setPart] = useState('');
   const [annulled, setAnnulled] = useState(false);
-  const [newLetter, setNewLetter] = useState(false);
   const [receive, setReceive] = useState<Letter>();
   const [requestFrom, setRequestFrom] = useState<Letter>();
   const [annul, setAnnul] = useState<Letter>();
   const [error, setError] = useState('');
   const [attach, setAttach] = useState<{ letter: Letter; receipt?: Receipt }>();
   const [outgoing, setOutgoing] = useState<LetterDraft | 'new'>();
+  const [received, setReceived] = useState<IncomingDraft | 'new'>();
+  const [annexesOf, setAnnexesOf] = useState<{ id: string; receipt?: Receipt }>();
   const [draftsVersion, setDraftsVersion] = useState(0);
   const [notice, setNotice] = useState('');
   const [viewing, setViewing] = useState<ViewableFile>();
   const closeViewer = useCallback(() => setViewing(undefined), []);
-  const closeOutgoing = useCallback(() => { setOutgoing(undefined); setDraftsVersion((value) => value + 1); }, []);
-  const dismiss = useCallback(() => { setNewLetter(false); setReceive(undefined); setAttach(undefined); setRequestFrom(undefined); setAnnul(undefined); }, []);
+  const closeOutgoing = useCallback(() => { setOutgoing(undefined); setReceived(undefined); setDraftsVersion((value) => value + 1); }, []);
+  const dismiss = useCallback(() => { setReceive(undefined); setAttach(undefined); setRequestFrom(undefined); setAnnul(undefined); }, []);
   const incoming = direction === 'recibida';
   const readOnly = !canWrite(props.audit);
   return <Remote<Letter[]> api={api} path={`${base}/correspondence?direction=${direction}&order=codigo&annulled=${annulled}`}>{(data, refresh) => <>
@@ -55,13 +59,17 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
       subtitle={incoming ? 'Documentos de la entidad con su código C2.parte.n y sus anexos C2.parte.n.m.'
         : 'Oficios y documentos de la comisión con su código C1.parte.n y sus cargos o archivos C1.parte.n.m.'}
       actions={<><DownloadButton download={download} path={`${base}/exports/correspondencia`} filename="correspondencia.xlsx" label="Exportar XLSX" />
-        {!readOnly && <button className="button primary" onClick={() => incoming ? setNewLetter(true) : setOutgoing('new')}><Plus size={17} />{incoming ? 'Registrar documento recibido' : 'Nuevo oficio emitido'}</button>}</>} />
+        {!readOnly && <button className="button primary" onClick={() => incoming ? setReceived('new') : setOutgoing('new')}><Plus size={17} />{incoming ? 'Registrar documento recibido' : 'Nuevo oficio emitido'}</button>}</>} />
     {error && <Message value={error} />}
     {notice && <Message kind="info" value={notice} />}
     {!incoming && !readOnly && <Remote<DraftList> api={api} path={`${base}/letter-drafts?v=${draftsVersion}`}>{(drafts) => <>
       <PendingDrafts drafts={drafts.items} open={setOutgoing} />
       {outgoing && <OutgoingDialog api={api} base={base} fetchFile={props.fetchFile} ai={drafts.ai} initial={outgoing === 'new' ? undefined : outgoing} close={closeOutgoing}
-        emitted={data.filter((entry) => !entry.annulled).map((entry) => ({ id: entry.id, label: `${entry.paper_code || ''} · ${letterTitle(entry)} · ${entry.subject}` }))}
+        onDone={(message) => { setNotice(message); closeOutgoing(); refresh(); }} />}
+    </>}</Remote>}
+    {incoming && !readOnly && <Remote<IncomingDraftList> api={api} path={`${base}/incoming-drafts?v=${draftsVersion}`}>{(drafts) => <>
+      <PendingDrafts drafts={drafts.items} open={setReceived} hint="Se registran como documento recibido (C2) cuando el auditor revisa y acepta la propuesta." />
+      {received && <IncomingDialog api={api} base={base} fetchFile={props.fetchFile} ai={drafts.ai} initial={received === 'new' ? undefined : received} close={closeOutgoing}
         onDone={(message) => { setNotice(message); closeOutgoing(); refresh(); }} />}
     </>}</Remote>}
     <section className="card"><div className="toolbar"><Filter value={query} onChange={setQuery} placeholder="Buscar por código, documento, asunto o SGD" />
@@ -79,9 +87,9 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
             entry.subject, displayDate(entry.issued),
             ...(incoming ? [<div className="stack-sm">{entry.receipts?.length ? entry.receipts.map((receipt) => <span key={receipt.id}>
               {displayDate(receipt.received)} · {receipt.channel || 'Medio no informado'}{receipt.sgd_codes.length > 0 && ` · ${receipt.sgd_codes.join(', ')}`}
-              {!readOnly && !entry.annulled && <button className="link-button small-link" onClick={() => setAttach({ letter: entry, receipt })}>Adjuntar a esta recepción</button>}
+              {!readOnly && !entry.annulled && <button className="link-button small-link" onClick={() => setAnnexesOf({ id: entry.id, receipt })}>Agregar anexos a esta recepción</button>}
             </span>) : '—'}</div>] : []),
-            <div className="stack-sm">{entry.files?.length ? entry.files.map((file) => <span key={file.id}>
+            <div className="stack-sm">{entry.files?.length ? (incoming && entry.files.length > 1 ? [entry.files.find((file) => file.main) || entry.files[0]] : entry.files).map((file) => <span key={file.id}>
               {canPreview(file.name)
                 ? <button className="link-button file-link" title="Ver el documento" onClick={() => setViewing({ documentId: file.document_id, name: file.name, code: file.paper_code })}>
                   <span className="mono">{file.paper_code}</span> · {file.name}</button>
@@ -90,10 +98,12 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
                 if (!confirm(`¿Retirar ${file.paper_code}? Su código quedará libre para el siguiente archivo.`)) return;
                 setError('');
                 try { await api(`${base}/occurrences/${file.id}/annul`, { method: 'POST' }); refresh(); } catch (reason) { setError((reason as Error).message); }
-              }}>Retirar</button>}</span>) : <span className="muted">Sin archivos</span>}</div>,
+              }}>Retirar</button>}</span>) : <span className="muted">Sin archivos</span>}
+              {incoming && !entry.annulled && (entry.files?.length ?? 0) > 0 && <button className="button secondary compact annex-open" onClick={() => setAnnexesOf({ id: entry.id })}>
+                Anexos y puntos ({entry.files!.filter((file) => !file.main).length})</button>}</div>,
             readOnly || entry.annulled ? '—' : <div className="actions">
               {!incoming && <button className="icon-button" aria-label="Registrar requerimiento de este oficio" title="Registrar requerimiento de este oficio" onClick={() => setRequestFrom(entry)}><ListPlus size={17} /></button>}
-              <button className="icon-button" aria-label={incoming ? 'Adjuntar anexo' : 'Adjuntar cargo o archivo'} title={incoming ? 'Adjuntar anexo' : 'Adjuntar cargo o archivo'} onClick={() => setAttach({ letter: entry })}><FileUp size={17} /></button>
+              <button className="icon-button" aria-label={incoming ? 'Agregar anexos' : 'Adjuntar cargo o archivo'} title={incoming ? 'Agregar anexos (archivos o carpetas)' : 'Adjuntar cargo o archivo'} onClick={() => incoming ? setAnnexesOf({ id: entry.id }) : setAttach({ letter: entry })}><FileUp size={17} /></button>
               {incoming && <button className="icon-button" aria-label="Agregar otra recepción" title="Agregar otra recepción" onClick={() => setReceive(entry)}><CalendarPlus size={17} /></button>}
               <button className="icon-button" aria-label="Anular registro" title="Anular registro (libera el código)" onClick={() => setAnnul(entry)}><Ban size={17} /></button>
             </div>,
@@ -102,22 +112,12 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
     {annul && <Modal title={`Anular ${annul.paper_code}`} close={dismiss}><Form close={dismiss} label="Anular registro" onSave={async (form) => {
       await api(`${base}/correspondence/${annul.id}/annul`, json('POST', { reason: value(form, 'reason') })); dismiss(); refresh();
     }}>
-      <Message kind="info" value={`El registro se conserva como anulado y el código ${annul.paper_code} queda libre: lo tomará el siguiente documento ${incoming ? 'recibido' : 'emitido'} de la misma parte.`} />
+      <Message kind="info" value={`El registro se conserva como anulado (con su motivo, en «Ver anulados») y el código ${annul.paper_code} queda libre: lo tomará el siguiente documento ${incoming ? 'recibido' : 'emitido'} de la misma parte.`} />
+      <p className="muted">{incoming ? 'Sus archivos dejan de aparecer en el repositorio, el buscador y el tablero.'
+        : 'Su requerimiento, sus puntos y sus archivos dejan de aparecer en Requerimientos, la Matriz de seguimiento, el repositorio, el buscador y el tablero.'}{' '}
+        Si otro documento lo reitera, amplía su plazo o le responde, primero debe anular ese documento. Las menciones como antecedente se quitan solas.</p>
       <ReasonField label="Motivo de la anulación" />
     </Form></Modal>}
-    {newLetter && <Modal title={incoming ? 'Registrar respuesta' : 'Nueva comunicación emitida'} close={dismiss}>
-      {incoming ? <Remote<RequestRecord[]> api={api} path={`${base}/requests`}>{(requests) => <Form close={dismiss} onSave={async (form) => {
-        await api(`${base}/responses`, json('POST', { letter: letterData(form), receipt: receiptData(form), request_ids: form.getAll('request_ids') }));
-        dismiss(); refresh();
-      }}>
-        <LetterFields incoming /><ReceiptFields /><fieldset className="checks"><legend>Oficios a los que responde</legend>
-          {requests.length ? requests.map((request) => <label key={request.id}><input type="checkbox" name="request_ids" value={request.id} /> {letterTitle(request.letter)} · {request.letter.subject}</label>)
-            : <span className="muted">Aún no hay requerimientos.</span>}
-        </fieldset>
-      </Form>}</Remote> : <Form close={dismiss} onSave={async (form) => {
-        await api(`${base}/correspondence`, json('POST', letterData(form))); dismiss(); refresh();
-      }}><LetterFields /></Form>}
-    </Modal>}
     {requestFrom && <Modal title={`Registrar requerimiento · ${letterTitle(requestFrom)}`} close={dismiss}><Form close={dismiss} onSave={async (form) => {
       const result = await api<RequestRecord>(`${base}/correspondence/${requestFrom.id}/requests`, json('POST', {
         business_days: Number(value(form, 'business_days')), explicit_due: nullable(form, 'explicit_due'),
@@ -132,6 +132,7 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
     }}><ReceiptFields /></Form></Modal>}
     {attach && <UploadDialog {...props} close={dismiss} onUploaded={refresh} letter={attach.letter.id}
       receipt={attach.receipt?.id} defaultGroup={incoming ? '03_RESPUESTAS_ENTIDAD' : '02_REQUERIMIENTOS_INFORMACION'} />}
+    {annexesOf && <AnnexDialog api={api} base={base} fetchFile={props.fetchFile} letterId={annexesOf.id} receipt={annexesOf.receipt} readOnly={readOnly} close={() => setAnnexesOf(undefined)} />}
     {viewing && <DocumentViewer fetchFile={props.fetchFile} base={base} file={viewing} close={closeViewer} />}
   </>}</Remote>;
 }
@@ -197,7 +198,9 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
           {letter.receipts?.map((receipt) => <span className="small-link" key={receipt.id}>{displayDate(receipt.received)} · {receipt.channel}
             {receipt.late && ' · Fuera del plazo vigente'}</span>)}</li>)}</ul>
           : <p className="muted">No se han vinculado respuestas.</p>}
-        {record.extensions.map((extension) => <p key={extension.id} className="muted">Ampliación {extension.decision} · {extension.reference} · {displayDate(extension.granted_due)}</p>)}
+        {record.extensions.map((extension) => <p key={extension.id} className="muted">Ampliación {extension.decision} · {extension.letter_id
+          ? <a href={`#/emitida/${extension.letter_id}`}>{extension.reference}</a> : extension.reference}
+          {extension.days ? ` · ${extension.days} días hábiles` : ''} · nuevo vencimiento {displayDate(extension.granted_due)}</p>)}
       </section>
     </div>
     <section className="card"><header className="card-header"><div><h2>Numerales solicitados</h2><p>Texto literal y componentes documentales</p></div><a className="button secondary compact" href="#/matriz">Abrir matriz</a></header>
@@ -230,7 +233,7 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
       })); saved();
     }}>
       <Field label="Referencia"><input name="reference" required maxLength={150} /></Field>
-      <Field label="Decisión"><select name="decision"><option value="solicitada">Solicitada</option><option value="concedida">Concedida</option><option value="denegada">Denegada</option></select></Field>
+      <Field label="Decisión"><select name="decision"><option value="solicitada">Solicitada</option><option value="concedida">Concedida</option><option value="parcial">Concedida en parte</option><option value="denegada">Denegada</option></select></Field>
       <div className="form-grid"><Field label="Fecha de notificación de la concesión"><input name="effective" type="date" /></Field>
         <Field label="Vencimiento concedido"><input name="granted_due" type="date" /></Field></div>
     </Form></Modal>}

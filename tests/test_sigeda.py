@@ -453,8 +453,8 @@ def test_outgoing_letter_manual(context):
         "number": f"QA-{uuid4().hex[:6]}", "entity": "Entidad ficticia", "subject": "Oficio original"})
     body = {"kind": "Oficio", "number": f"900-{uuid4().hex[:6]}", "issued": "2026-11-02", "entity": "Entidad ficticia",
             "recipient_name": "ING. PERSONA FICTICIA", "recipient_role": "Gerente General",
-            "subject": "Reitera pedido de información", "letter_type": "requerimiento", "reiterates": [original["id"]],
-            "requests_info": True, "business_days": 5, "notified": "2026-11-02", "channel": "SGD virtual",
+            "subject": "Reitera pedido de información", "letter_type": "requerimiento",
+            "related": [{"letter_id": original["id"], "kind": "reitera"}], "requests_info": True, "business_days": 5, "notified": "2026-11-02", "channel": "SGD virtual",
             "points": [{"numeral": "1", "text": "Remitir el POI.", "summary": ""},
                        {"numeral": "1", "text": "Remitir el PEI.", "summary": "PEI"}]}
     user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json=body)
@@ -511,22 +511,23 @@ def test_letter_sheet_and_corrections(context):
 
     correction = {"kind": "Oficio", "number": sheet["number"], "issued": "2026-11-02", "entity": "Entidad ficticia corregida",
                   "recipient_name": "ING. PERSONA FICTICIA", "subject": "Pedido", "comment": "",
-                  "letter_type": "requerimiento", "reiterates": [original["id"]], "reason": "Error material en la fecha"}
+                  "letter_type": "requerimiento", "related": [{"letter_id": original["id"], "kind": "reitera"}],
+                  "reason": "Error material en la fecha"}
     user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "reason": "no"})  # motivo muy corto
     user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "issued": "2026-11-05"})  # tras la notificación
     user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "number": ""})  # pedido sin número
-    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "reiterates": [letter_id]})
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "related": [{"letter_id": letter_id, "kind": "reitera"}]})
     corrected = user.call("PUT", f"{base}/correspondence/{letter_id}", json=correction)
     assert corrected["paper_code"] == code and corrected["issued"] == "2026-11-02"
     assert corrected["entity"] == "Entidad ficticia corregida" and corrected["recipient_name"] == "ING. PERSONA FICTICIA"
-    assert [entry["id"] for entry in corrected["reiterates"]] == [original["id"]]
+    assert [(entry["id"], entry["relation"]) for entry in corrected["related"]] == [(original["id"], "reitera")]
     entry = corrected["history"][0]
     assert entry["action"] == "comunicacion_corregida" and entry["details"]["reason"] == "Error material en la fecha"
     assert entry["details"]["changes"]["issued"] == {"antes": "2026-11-03", "ahora": "2026-11-02"}
-    assert set(entry["details"]["changes"]) == {"issued", "entity", "recipient_name", "reiterates"}
+    assert set(entry["details"]["changes"]) == {"issued", "entity", "recipient_name", "related"}
     user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json=correction)  # sin cambios
     reiterated = user.call("GET", f"{base}/correspondence/{original['id']}")
-    assert [entry["id"] for entry in reiterated["reiterated_by"]] == [letter_id]
+    assert [(entry["id"], entry["relation"]) for entry in reiterated["related_by"]] == [(letter_id, "reitera")]
 
     first, second = corrected["request"]["items"]
     point = {"numeral": "1", "text": "Remitir el POI vigente.", "description": "POI vigente", "requirements": []}
@@ -547,3 +548,327 @@ def test_letter_sheet_and_corrections(context):
 
     user.call("POST", f"{base}/correspondence/{letter_id}/annul", json={"reason": "Prueba de anulación"})
     user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={**correction, "issued": "2026-11-01"})
+
+
+def test_extension_letter(context):
+    """Oficio de ampliación: los días se cuentan desde el vencimiento vigente del oficio ampliado."""
+    user, _, base, _ = context
+
+    def accept(name, **body):
+        draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+            "file": (name, synthetic_pdf(f"{name} {uuid4().hex}"), "application/pdf")})
+        return draft, {"entity": "Entidad ficticia", "subject": name, "number": f"{uuid4().hex[:8]}-2026", **body}
+
+    draft, body = accept("requerimiento.pdf", issued="2026-11-02", letter_type="requerimiento", requests_info=True,
+                         business_days=5, notified="2026-11-02", channel="SGD virtual",
+                         points=[{"numeral": "1", "text": "Remitir el POI."}])
+    original = user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json=body)
+    request_id = original["request_id"]
+    first_due = user.call("GET", f"{base}/requests/{request_id}")["original_due"]
+    assert first_due == "2026-11-09"  # 5 días hábiles desde el 3 de noviembre
+    plain = user.call("POST", f"{base}/correspondence", 201, json={"entity": "Entidad", "subject": "Sin plazo", "number": f"X-{uuid4().hex[:6]}"})
+
+    draft, body = accept("ampliacion.pdf", issued="2026-11-05", letter_type="ampliacion")
+    target = [{"letter_id": original["letter"]["id"], "kind": "concede_ampliacion"}]
+    grant = {"decision": "parcial", "days": 5, "requested_days": 10, "effective": "2026-11-06"}
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json=body)  # falta el oficio ampliado
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json={**body, "related": target})  # faltan los días
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json={  # parcial con más días que los pedidos
+        **body, "related": target, "extension": {**grant, "days": 12}})
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json={  # sin plazo que ampliar
+        **body, "related": [{"letter_id": plain["id"], "kind": "concede_ampliacion"}], "extension": grant})
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json={  # solo los de ampliación amplían
+        **body, "letter_type": "comunicacion", "related": target, "extension": grant})
+    extension = user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+        **body, "related": target, "extension": grant})
+    letter_id = extension["letter"]["id"]
+
+    detail = user.call("GET", f"{base}/requests/{request_id}")
+    assert detail["due"] == "2026-11-16"  # 5 días hábiles desde el día siguiente al 9 de noviembre
+    assert detail["responses"] == []  # una ampliación de la comisión no es una respuesta de la entidad
+    sheet = user.call("GET", f"{base}/correspondence/{letter_id}")
+    assert sheet["extension"]["targets"][0]["base_due"] == "2026-11-09"
+    assert sheet["extension"]["targets"][0]["granted_due"] == "2026-11-16"
+    extended = user.call("GET", f"{base}/correspondence/{original['letter']['id']}")
+    assert [(entry["id"], entry["relation"]) for entry in extended["related_by"]] == [(letter_id, "concede_ampliacion")]
+    assert "plazo_ampliado" in {entry["action"] for entry in extended["history"]}
+    summary = user.call("GET", f"{base}/overview")["summary"]
+    assert next(entry for entry in summary["requests"] if entry["id"] == request_id)["response"] == "sin_respuesta"
+
+    # Corrección: requiere motivo; 8 días concedidos
+    registration = {"targets": [original["letter"]["id"]], "decision": "concedida", "days": 8, "effective": "2026-11-06"}
+    user.call("PUT", f"{base}/correspondence/{letter_id}/extension", 422, json=registration)
+    corrected = user.call("PUT", f"{base}/correspondence/{letter_id}/extension", json={**registration, "reason": "Eran ocho días"})
+    assert corrected["extension"]["targets"][0]["granted_due"] == "2026-11-19"
+    assert corrected["history"][0]["details"]["changes"]["days"] == {"antes": 5, "ahora": 8}
+    user.call("PUT", f"{base}/correspondence/{letter_id}", 422, json={  # no deja de ser ampliación mientras amplíe plazos
+        "kind": "Oficio", "number": body["number"], "entity": "Entidad ficticia", "subject": "x", "letter_type": "comunicacion",
+        "reason": "Cambio de tipo"})
+
+    # Una segunda ampliación se cuenta desde el vencimiento que dejó la primera
+    draft, body2 = accept("ampliacion-2.pdf", issued="2026-11-18", letter_type="ampliacion")
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+        **body2, "related": target, "extension": {"decision": "concedida", "days": 2, "effective": "2026-11-18"}})
+    assert user.call("GET", f"{base}/requests/{request_id}")["due"] == "2026-11-23"  # 20 (vie) y 23 (lun)
+    # Anular la primera ampliación recalcula la cadena: la segunda cuenta desde el plazo original
+    user.call("POST", f"{base}/correspondence/{letter_id}/annul", json={"reason": "Registrado por error"})
+    assert user.call("GET", f"{base}/requests/{request_id}")["due"] == "2026-11-11"
+
+
+def test_annulment_cleans_and_blocks(context):
+    """Anular un oficio lo retira de toda la operación; lo que lo reitera, amplía o responde impide anularlo."""
+    user, _, base, _ = context
+    marker = f"marcador{uuid4().hex[:10]}"
+
+    def accept(name, text, content=None, **body):
+        draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+            "file": (name, content or synthetic_pdf(f"{text} {uuid4().hex}"), "application/pdf")})
+        return user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+            "entity": "Entidad ficticia", "subject": name, "number": f"{uuid4().hex[:8]}-2026", "issued": "2026-11-02", **body})
+
+    original_pdf = synthetic_pdf(f"{marker} {uuid4().hex}")
+    original = accept("original.pdf", marker, content=original_pdf, letter_type="requerimiento", requests_info=True, business_days=5,
+                      points=[{"numeral": "1", "text": "Remitir el POI."}, {"numeral": "2", "text": "Remitir el PEI."}])
+    letter_id, request_id = original["letter"]["id"], original["request_id"]
+    reiteration = accept("reiterativo.pdf", "reitera", letter_type="requerimiento",
+                         related=[{"letter_id": letter_id, "kind": "reitera"}])
+    citing = accept("cita.pdf", "cita", letter_type="comunicacion", related=[{"letter_id": letter_id, "kind": "referencia"}])
+    document_id = user.call("GET", f"{base}/correspondence/{letter_id}")["files"][0]["document_id"]
+    before = user.call("GET", f"{base}/dashboard")
+
+    # El reiterativo (posterior) ancla al original: el original no se anula; el reiterativo sí
+    blocked = user.call("POST", f"{base}/correspondence/{letter_id}/annul", 409, json={"reason": "Leído con error"})
+    assert reiteration["letter"]["paper_code"] in blocked["detail"] and "lo reitera" in blocked["detail"]
+    user.call("POST", f"{base}/correspondence/{reiteration['letter']['id']}/annul", json={"reason": "Leído con error"})
+    duplicate = user.call("POST", f"{base}/letter-drafts", 409, files={"file": ("copia.pdf", original_pdf, "application/pdf")})
+    assert "sigue vigente" in duplicate["detail"]  # el mismo PDF no se registra dos veces mientras esté vigente
+    user.call("POST", f"{base}/correspondence/{letter_id}/annul", json={"reason": "Leído con error"})
+
+    # Desaparece de requerimientos, matriz, repositorio, buscador y tablero
+    assert request_id not in {entry["id"] for entry in user.call("GET", f"{base}/requests")}
+    assert request_id not in {entry["request_id"] for entry in user.call("GET", f"{base}/matrix")}
+    assert document_id not in {entry["id"] for entry in user.call("GET", f"{base}/documents")}
+    found = user.call("POST", f"{base}/search", json={"query": marker})["results"]
+    assert document_id not in {entry["document"]["id"] for entry in found}
+    after = user.call("GET", f"{base}/dashboard")
+    assert after["issued"] == before["issued"] - 2 and after["items"] == before["items"] - 2
+    assert after["requests"] == before["requests"] - 1  # solo el original pedía información
+    # Ya no admite cambios, pero su ficha conserva puntos y archivo
+    user.call("POST", f"{base}/requests/{request_id}/items", 409, json={"numeral": "3", "text": "Otro"})
+    sheet = user.call("GET", f"{base}/correspondence/{letter_id}")
+    assert sheet["annulled"] and len(sheet["request"]["items"]) == 2 and sheet["files"]
+    # La mención como antecedente se quitó sola y quedó en el historial de quien la citaba
+    cited = user.call("GET", f"{base}/correspondence/{citing['letter']['id']}")
+    assert cited["related"] == [] and cited["history"][0]["action"] == "antecedente_retirado"
+    # Anulado por error: el mismo PDF se vuelve a subir y se registra con un código nuevo
+    again = accept("original.pdf", marker, content=original_pdf, letter_type="comunicacion")
+    assert again["letter"]["paper_code"] and document_id in {entry["id"] for entry in user.call("GET", f"{base}/documents")}
+
+    # Una respuesta de la entidad también ancla al oficio
+    answered = accept("respondido.pdf", "respondido", letter_type="requerimiento", requests_info=True, business_days=5,
+                      points=[{"numeral": "1", "text": "Remitir el MOF."}])
+    response = user.call("POST", f"{base}/responses", 201, json={
+        "letter": {"entity": "Entidad ficticia", "subject": "Respuesta", "number": f"R-{uuid4().hex[:6]}"},
+        "receipt": {"channel": "SGD virtual"}, "request_ids": [answered["request_id"]]})
+    blocked = user.call("POST", f"{base}/correspondence/{answered['letter']['id']}/annul", 409, json={"reason": "Error"})
+    assert "es su respuesta" in blocked["detail"]
+    user.call("POST", f"{base}/correspondence/{response['letter']['id']}/annul", json={"reason": "Error"})
+    assert user.call("GET", f"{base}/requests/{answered['request_id']}")["responses"] == []
+    user.call("POST", f"{base}/correspondence/{answered['letter']['id']}/annul", json={"reason": "Error"})
+    user.call("POST", f"{base}/responses", 409, json={  # no se responde a un oficio anulado
+        "letter": {"entity": "Entidad ficticia", "subject": "Tardía", "number": f"R-{uuid4().hex[:6]}"},
+        "receipt": {"channel": "SGD virtual"}, "request_ids": [answered["request_id"]]})
+
+
+def test_incoming_shipment(context):
+    """Envío de la entidad: documento principal C2.p.n, anexos .1/.2, recepción, vínculos y ampliación pedida."""
+    user, _, base, _ = context
+    oficio = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("pedido.pdf", synthetic_pdf(f"pedido {uuid4().hex}"), "application/pdf")})
+    requested = user.call("POST", f"{base}/letter-drafts/{oficio['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Pedido", "number": f"{uuid4().hex[:8]}-2026", "issued": "2026-11-02",
+        "letter_type": "requerimiento", "requests_info": True, "business_days": 5, "notified": "2026-11-02",
+        "channel": "Casilla Electrónica - CGR", "points": [{"numeral": "1", "text": "Remitir el POI."}]})
+    target, request_id = requested["letter"], requested["request_id"]
+    part = target["paper_code"].split(".")[1]
+
+    user.call("POST", f"{base}/incoming-drafts", 422, files={"file": ("correo.txt", b"texto", "text/plain")})
+    main_pdf = synthetic_pdf(f"respuesta {uuid4().hex}")
+    draft = user.call("POST", f"{base}/incoming-drafts", 201, files={"file": ("respuesta.pdf", main_pdf, "application/pdf")})
+    assert draft["direction"] == "recibida" and draft["source"] == "manual" and draft["attachments"] == []
+    assert draft["id"] in {entry["id"] for entry in user.call("GET", f"{base}/incoming-drafts")["items"]}
+    assert draft["id"] not in {entry["id"] for entry in user.call("GET", f"{base}/letter-drafts")["items"]}
+    # Anexos: uno por pedido; el principal o un repetido no se agregan; un archivo ya registrado se marca
+    annex_a = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201, files={
+        "file": ("anexo-a.pdf", synthetic_pdf(f"anexo a {uuid4().hex}"), "application/pdf")})
+    annex_b = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201, files={"file": ("matriz.xlsx", uuid4().bytes, "application/octet-stream")})
+    user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 409, files={"file": ("respuesta.pdf", main_pdf, "application/pdf")})
+    extra = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201, files={"file": ("sobra.txt", uuid4().bytes, "text/plain")})
+    assert annex_a["duplicate_of"] is None
+    assert len(user.call("DELETE", f"{base}/incoming-drafts/{draft['id']}/attachments/{extra['document_id']}")["attachments"]) == 2
+    assert annex_a["document_id"] not in {entry["id"] for entry in user.call("GET", f"{base}/documents")}  # aún en revisión
+
+    body = {"kind": "Oficio", "number": f"R-{uuid4().hex[:6]}", "issued": "2026-11-05", "entity": "Entidad ficticia",
+            "subject": "Remite información y pide ampliación", "received": "2026-11-06", "channel": "Casilla Electrónica - CGR",
+            "sgd_codes": ["4476435"], "completeness": "parcial", "requested_days": 10,
+            "related": [{"letter_id": target["id"], "kind": "responde"}, {"letter_id": target["id"], "kind": "solicita_ampliacion"}],
+            "attachments": [annex_b["document_id"], annex_a["document_id"]]}
+    user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 422, json={**body, "received": "2026-11-01"})  # antes de emitirse
+    user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 422, json={**body, "related": body["related"][:1]})  # días sin oficio
+    user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 422, json={  # un C1 no se "complementa"
+        **body, "requested_days": None, "related": [{"letter_id": target["id"], "kind": "complementa"}]})
+    user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 422, json={**body, "attachments": [extra["document_id"]]})
+    result = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json=body)
+    code = result["letter"]["paper_code"]
+    assert code.startswith(f"C2.{part}.") and result["files"] == 3 and result["receipt"]["channel"] == "Casilla Electrónica - CGR"
+    user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 409, json=body)  # ya aceptado
+
+    sheet = user.call("GET", f"{base}/correspondence/{result['letter']['id']}")
+    assert [(entry["paper_code"], entry["name"]) for entry in sheet["files"]] == [
+        (code, "respuesta.pdf"), (f"{code}.1", "matriz.xlsx"), (f"{code}.2", "anexo-a.pdf")]
+    assert {(entry["relation"], entry["id"]) for entry in sheet["related"]} == {
+        ("responde", target["id"]), ("solicita_ampliacion", target["id"])}
+    request = user.call("GET", f"{base}/requests/{request_id}")
+    assert [entry["id"] for entry in request["responses"]] == [result["letter"]["id"]]  # una sola vez, como respuesta
+    pending = [entry for entry in request["extensions"] if entry["decision"] == "solicitada"]
+    assert len(pending) == 1 and pending[0]["requested_days"] == 10 and pending[0]["letter_id"] == result["letter"]["id"]
+    assert annex_a["document_id"] in {entry["id"] for entry in user.call("GET", f"{base}/documents")}
+    # El mismo PDF principal ya no se registra dos veces; reenviado como anexo, se marca
+    duplicate = user.call("POST", f"{base}/incoming-drafts", 409, files={"file": ("copia.pdf", main_pdf, "application/pdf")})
+    assert code in duplicate["detail"]
+    second = user.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("complemento.pdf", synthetic_pdf(f"complemento {uuid4().hex}"), "application/pdf")})
+    again = user.call("POST", f"{base}/incoming-drafts/{second['id']}/attachments", 201, files={"file": ("respuesta.pdf", main_pdf, "application/pdf")})
+    assert again["duplicate_of"] == code
+    # Un complemento (correo sin número) de la entidad toma su propio correlativo
+    mail = user.call("POST", f"{base}/incoming-drafts/{second['id']}/accept", 201, json={
+        "kind": "Correo", "entity": "Entidad ficticia", "subject": "Complementa", "received": "2026-11-07", "channel": "Correo electrónico",
+        "related": [{"letter_id": result["letter"]["id"], "kind": "complementa"}], "attachments": [again["document_id"]]})
+    assert mail["letter"]["paper_code"] != code and mail["files"] == 2
+    # La respuesta ancla al oficio: no se anula el oficio mientras lo recibido siga vigente
+    blocked = user.call("POST", f"{base}/correspondence/{target['id']}/annul", 409, json={"reason": "Error"})
+    assert "es su respuesta" in blocked["detail"]
+    # Descartar un borrador lo saca de la lista
+    third = user.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("descartar.pdf", synthetic_pdf(f"descartar {uuid4().hex}"), "application/pdf")})
+    assert user.call("POST", f"{base}/incoming-drafts/{third['id']}/discard")["status"] == "descartada"
+    assert third["id"] not in {entry["id"] for entry in user.call("GET", f"{base}/incoming-drafts")["items"]}
+
+
+def test_annex_points(context):
+    """Fase 2: carpetas conservadas, panel de anexos, relación manual con puntos y revisión en bloque."""
+    user, _, base, _ = context
+    oficio = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("pedido-anexos.pdf", synthetic_pdf(f"pedido {uuid4().hex}"), "application/pdf")})
+    requested = user.call("POST", f"{base}/letter-drafts/{oficio['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Pedido", "number": f"{uuid4().hex[:8]}-2026", "issued": "2026-11-02",
+        "letter_type": "requerimiento", "requests_info": True, "business_days": 5,
+        "points": [{"numeral": "1", "text": "Remitir el POI 2026."}, {"numeral": "2", "text": "Remitir el PEI vigente."}]})
+    request = user.call("GET", f"{base}/requests/{requested['request_id']}")
+    item_1, item_2 = (item["id"] for item in request["items"])
+
+    draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("respuesta-anexos.pdf", synthetic_pdf(f"respuesta {uuid4().hex}"), "application/pdf")})
+    annexes = []
+    for path in ["Respuesta GORE/P1 - POI/poi-2026.txt", "Respuesta GORE/P2 - PEI/pei.txt", "../../malicioso/otro.txt"]:
+        name = path.rsplit("/", 1)[-1]
+        annexes.append(user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201,
+                                 files={"file": (name, uuid4().bytes, "text/plain")}, data={"path": path}))
+    assert [entry["path"] for entry in annexes] == [
+        "Respuesta GORE/P1 - POI/poi-2026.txt", "Respuesta GORE/P2 - PEI/pei.txt", "malicioso/otro.txt"]
+    accepted = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Remite", "received": "2026-11-06", "channel": "Correo electrónico",
+        "related": [{"letter_id": requested["letter"]["id"], "kind": "responde"}],
+        "attachments": [entry["document_id"] for entry in annexes]})
+    letter_id, code = accepted["letter"]["id"], accepted["letter"]["paper_code"]
+
+    panel = user.call("GET", f"{base}/correspondence/{letter_id}/annexes")
+    assert [request_["id"] for request_ in panel["requests"]] == [requested["request_id"]]
+    assert [item["numeral"] for item in panel["requests"][0]["items"]] == ["1", "2"]
+    files = {file["paper_code"]: file for file in panel["files"]}
+    assert files[code]["main"] and files[f"{code}.1"]["path"] == "Respuesta GORE/P1 - POI/poi-2026.txt"
+    assert panel["estimate"]["files"] == 3 and not panel["ai"]
+    poi, pei, other = (files[f"{code}.{n}"]["document_id"] for n in (1, 2, 3))
+    user.call("POST", f"{base}/correspondence/{letter_id}/annexes/{poi}/classify", 409)  # sin clave de IA en pruebas
+
+    relations = f"{base}/correspondence/{letter_id}/annexes"
+    user.call("POST", f"{relations}/{poi}/relations", 422, json={  # punto sin tipo válido
+        "request_id": requested["request_id"], "item_id": item_1, "relation_type": "NO_DETERMINADA"})
+    user.call("POST", f"{relations}/{poi}/relations", 422, json={  # requerimiento ajeno
+        "request_id": str(uuid4()), "item_id": item_1, "relation_type": "DIRECTA"})
+    first = user.call("POST", f"{relations}/{poi}/relations", 201, json={
+        "request_id": requested["request_id"], "item_id": item_1, "relation_type": "DIRECTA"})
+    assert first["state"] == "confirmada" and first["source"] == "manual"
+    user.call("POST", f"{relations}/{pei}/relations", 201, json={
+        "request_id": requested["request_id"], "item_id": item_2, "relation_type": "PARCIAL"})
+    undetermined = user.call("POST", f"{relations}/{other}/relations", 201, json={
+        "request_id": requested["request_id"], "item_id": None, "relation_type": "NO_DETERMINADA"})
+    # Asignarle luego un punto retira el "No determinada" solo si era propuesta; el confirmado se conserva
+    user.call("POST", f"{relations}/{other}/relations", 201, json={
+        "request_id": requested["request_id"], "item_id": item_2, "relation_type": "COMPLEMENTARIA"})
+    panel = user.call("GET", relations)
+    by_code = {file["paper_code"]: file for file in panel["files"]}
+    assert {r["item_id"] for r in by_code[f"{code}.3"]["relations"]} == {None, item_2}
+    assert panel["estimate"]["files"] == 0
+    # Revisión en bloque y evidencia visible en el punto
+    user.call("POST", f"{relations}/review", json={"ids": [undetermined["id"]], "state": "rechazada"})
+    user.call("POST", f"{relations}/review", 422, json={"ids": [str(uuid4())], "state": "confirmada"})
+    evidence = user.call("GET", f"{base}/request-items/{item_1}/evidence")
+    assert [entry["document_id"] for entry in evidence] == [poi] and evidence[0]["relation_type"] == "DIRECTA"
+    # Un emitido no tiene panel de anexos
+    user.call("GET", f"{base}/correspondence/{requested['letter']['id']}/annexes", 422)
+    # La evidencia confirmada impide anular la respuesta
+    blocked = user.call("POST", f"{base}/correspondence/{letter_id}/annul", 409, json={"reason": "Error"})
+    assert "evidencia" in blocked["detail"].lower()
+
+
+def test_annex_files_later(context):
+    """Archivos que llegan o se corrigen después: agregar, recuperar carpetas sin duplicar, reemplazar y retirar."""
+    user, _, base, _ = context
+    oficio = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("pedido-tarde.pdf", synthetic_pdf(f"pedido {uuid4().hex}"), "application/pdf")})
+    requested = user.call("POST", f"{base}/letter-drafts/{oficio['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Pedido", "number": f"{uuid4().hex[:8]}-2026", "issued": "2026-11-02",
+        "letter_type": "requerimiento", "requests_info": True, "business_days": 5, "points": [{"numeral": "1", "text": "Remitir el POI."}]})
+    item = user.call("GET", f"{base}/requests/{requested['request_id']}")["items"][0]["id"]
+    first = uuid4().bytes
+    draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("respuesta-tarde.pdf", synthetic_pdf(f"respuesta {uuid4().hex}"), "application/pdf")})
+    annex = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201, files={"file": ("poi.txt", first, "text/plain")})
+    accepted = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Remite", "received": "2026-11-06", "channel": "Correo electrónico",
+        "related": [{"letter_id": requested["letter"]["id"], "kind": "responde"}], "attachments": [annex["document_id"]]})
+    letter_id, code = accepted["letter"]["id"], accepted["letter"]["paper_code"]
+    files = f"{base}/correspondence/{letter_id}/annexes"
+
+    # La carpeta que faltaba: lo nuevo toma el código siguiente; lo que ya estaba solo recupera su ruta
+    added = user.call("POST", f"{files}/files", 201, files={"file": ("pei.txt", uuid4().bytes, "text/plain")},
+                      data={"path": "Carpeta faltante/P1/pei.txt"})
+    assert added["status"] == "agregado" and added["paper_code"] == f"{code}.2"
+    again = user.call("POST", f"{files}/files", 201, files={"file": ("poi.txt", first, "text/plain")}, data={"path": "Respuesta/P1/poi.txt"})
+    assert again == {"status": "ruta_actualizada", "paper_code": f"{code}.1", "path": "Respuesta/P1/poi.txt"}
+    same = user.call("POST", f"{files}/files", 201, files={"file": ("poi.txt", first, "text/plain")}, data={"path": "Respuesta/P1/poi.txt"})
+    assert same["status"] == "ya_estaba"
+    panel = user.call("GET", files)
+    assert [(f["paper_code"], f["path"]) for f in panel["files"] if not f["main"]] == [
+        (f"{code}.1", "Respuesta/P1/poi.txt"), (f"{code}.2", "Carpeta faltante/P1/pei.txt")]
+    by_code = {f["paper_code"]: f for f in panel["files"]}
+
+    # Reemplazar conserva el código y la carpeta
+    replaced = user.call("POST", f"{files}/{by_code[f'{code}.2']['occurrence_id']}/replace", 201,
+                         files={"file": ("pei-correcto.txt", uuid4().bytes, "text/plain")})
+    assert replaced["paper_code"] == f"{code}.2" and replaced["path"] == "Carpeta faltante/P1/pei-correcto.txt"
+    main = by_code[code]["occurrence_id"]
+    user.call("POST", f"{files}/{main}/retire", 422)  # el principal no se retira aquí
+    user.call("POST", f"{files}/{main}/replace", 422, files={"file": ("x.txt", uuid4().bytes, "text/plain")})
+
+    # Con una relación confirmada no se retira; al devolverla a revisión, sí
+    relation = user.call("POST", f"{files}/{by_code[f'{code}.1']['document_id']}/relations", 201, json={
+        "request_id": requested["request_id"], "item_id": item, "relation_type": "DIRECTA"})
+    poi = by_code[f"{code}.1"]["occurrence_id"]
+    assert "confirmadas" in user.call("POST", f"{files}/{poi}/retire", 409)["detail"]
+    user.call("POST", f"{files}/review", json={"ids": [relation["id"]], "state": "propuesta"})
+    assert user.call("POST", f"{files}/{poi}/retire")["paper_code"] == f"{code}.1"
+    assert user.call("GET", f"{base}/request-items/{item}/evidence") == []
+    reused = user.call("POST", f"{files}/files", 201, files={"file": ("nuevo.txt", uuid4().bytes, "text/plain")})
+    assert reused["paper_code"] == f"{code}.1"  # el código liberado lo toma el siguiente archivo

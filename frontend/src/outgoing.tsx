@@ -1,11 +1,13 @@
 import { ExternalLink, FileText, Loader2, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
 
-const modelLabel = (model: string) => model.includes('opus') ? 'Claude Opus (modelo avanzado)'
+export const modelLabel = (model: string) => model.includes('opus') ? 'Claude Opus (modelo avanzado)'
   : model.includes('haiku') ? 'Claude Haiku (modelo económico)' : model.includes('sonnet') ? 'Claude Sonnet' : model;
 import { useState } from 'react';
-import type { Client, FileFetcher, LetterDraft, LetterType, OutgoingPoint, OutgoingProposal } from './api';
+import type { Client, FileFetcher, Letter, LetterDraft, LetterType, OutgoingPoint, OutgoingProposal, ProposedRelated } from './api';
 import { json } from './api';
-import { CHANNELS, Field, Message, Modal, displayDate } from './ui';
+import { CHANNELS, Field, Message, Modal, Remote, displayDate } from './ui';
+import { ExtensionFields, RelatedEditor, extensionPayload } from './related';
+import type { ExtensionForm } from './related';
 import { openInNewTab } from './viewer';
 
 export const LETTER_TYPES: Record<LetterType, string> = {
@@ -14,7 +16,6 @@ export const LETTER_TYPES: Record<LetterType, string> = {
 export const KINDS = ['Oficio', 'Correo', 'Hoja informativa', 'Informe', 'Otro'];
 const SUMMARY = 50;
 
-export interface EmittedOption { id: string; label: string }
 
 function summaryOf(text: string) {
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -22,11 +23,14 @@ function summaryOf(text: string) {
 }
 
 /** Lista de documentos subidos que esperan la revisión del auditor. */
-export function PendingDrafts({ drafts, open }: { drafts: LetterDraft[]; open: (draft: LetterDraft) => void }) {
+export function PendingDrafts<T extends Pick<LetterDraft, 'id' | 'document' | 'created' | 'status' | 'source'>>({ drafts, open,
+  hint = 'Se registran como oficio emitido cuando el auditor revisa y acepta la propuesta.' }: {
+  drafts: T[]; open: (draft: T) => void; hint?: string;
+}) {
   if (!drafts.length) return null;
   return <section className="card pending-drafts">
     <header className="card-header"><div><h2>Documentos pendientes de revisión ({drafts.length})</h2>
-      <p>Se registran como oficio emitido cuando el auditor revisa y acepta la propuesta.</p></div></header>
+      <p>{hint}</p></div></header>
     <ul>{drafts.map((draft) => <li key={draft.id}>
       <FileText size={18} /><div><strong>{draft.document.name}</strong>
         <span className="muted">Subido el {displayDate(draft.created)} · {draft.status === 'error' ? 'la IA no pudo leerlo' : draft.source === 'manual' ? 'por completar' : 'propuesta de la IA lista'}</span></div>
@@ -36,8 +40,8 @@ export function PendingDrafts({ drafts, open }: { drafts: LetterDraft[]; open: (
 }
 
 /** Nuevo oficio emitido: subir el PDF, revisar la propuesta (IA o manual) y aceptar el registro. */
-export function OutgoingDialog({ api, base, fetchFile, ai, emitted, initial, close, onDone }: {
-  api: Client; base: string; fetchFile: FileFetcher; ai: boolean; emitted: EmittedOption[]; initial?: LetterDraft;
+export function OutgoingDialog({ api, base, fetchFile, ai, initial, close, onDone }: {
+  api: Client; base: string; fetchFile: FileFetcher; ai: boolean; initial?: LetterDraft;
   close: () => void; onDone: (message: string) => void;
 }) {
   const [draft, setDraft] = useState<LetterDraft | undefined>(initial);
@@ -53,8 +57,9 @@ export function OutgoingDialog({ api, base, fetchFile, ai, emitted, initial, clo
   return <Modal size="wide" title={draft ? 'Revisar y registrar oficio emitido' : 'Nuevo oficio emitido'} close={close}>
     {busy ? <div className="modal-body analyzing"><Loader2 className="spin" size={28} /><strong>{busy}</strong>
       <span className="muted">No cierre esta ventana.</span></div>
-      : draft ? <Review key={draft.id} api={api} base={base} fetchFile={fetchFile} ai={ai} emitted={emitted} draft={draft} setDraft={setDraft} setBusy={setBusy}
-        close={close} onDone={onDone} />
+      : draft ? <Remote<Letter[]> api={api} path={`${base}/correspondence?order=codigo`}>{(letters) =>
+        <Review key={draft.id} api={api} base={base} fetchFile={fetchFile} ai={ai} letters={letters} draft={draft} setDraft={setDraft}
+          setBusy={setBusy} close={close} onDone={onDone} />}</Remote>
         : <div className="modal-body upload-step">
           {error && <Message value={error} />}
           <label className="drop-zone"><Upload size={30} /><strong>Seleccione el PDF del oficio emitido</strong>
@@ -66,8 +71,13 @@ export function OutgoingDialog({ api, base, fetchFile, ai, emitted, initial, clo
   </Modal>;
 }
 
-function Review({ api, base, fetchFile, ai, emitted, draft, setDraft, setBusy, close, onDone }: {
-  api: Client; base: string; fetchFile: FileFetcher; ai: boolean; emitted: EmittedOption[]; draft: LetterDraft; setDraft: (draft: LetterDraft) => void;
+/** Documentos relacionados de la propuesta; las propuestas antiguas solo traían los oficios reiterados. */
+function proposedRelated(proposal: OutgoingProposal): ProposedRelated[] {
+  return proposal.related ?? (proposal.reiterates || []).map((id) => ({ kind: 'reitera' as const, letter_id: id }));
+}
+
+function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, close, onDone }: {
+  api: Client; base: string; fetchFile: FileFetcher; ai: boolean; letters: Letter[]; draft: LetterDraft; setDraft: (draft: LetterDraft) => void;
   setBusy: (value: string) => void; close: () => void; onDone: (message: string) => void;
 }) {
   const proposal: OutgoingProposal = draft.proposal;
@@ -75,10 +85,16 @@ function Review({ api, base, fetchFile, ai, emitted, draft, setDraft, setBusy, c
     kind: KINDS.includes(proposal.kind) ? proposal.kind : 'Oficio', number: proposal.number || '', issued: proposal.issued || '',
     subject: proposal.subject || '', entity: proposal.entity || '', recipient_name: proposal.recipient_name || '',
     recipient_role: proposal.recipient_role || '', comment: '', letter_type: proposal.letter_type || 'requerimiento',
-    reiterative: proposal.reiterative, reiterates: proposal.reiterates || [], requests_info: proposal.requests_info,
+    reference: proposal.reference || '', requests_info: proposal.requests_info,
     business_days: String(proposal.business_days || 5), notified: '', channel: CHANNELS[0],
   }));
   const [points, setPoints] = useState<OutgoingPoint[]>(() => proposal.points?.length ? proposal.points : []);
+  const [related, setRelated] = useState<ProposedRelated[]>(() => proposedRelated(proposal));
+  const [extension, setExtension] = useState<ExtensionForm>(() => ({
+    decision: proposal.extension?.decision || 'concedida', days: String(proposal.extension?.days || ''),
+    requested_days: String(proposal.extension?.requested_days || ''), effective: '',
+  }));
+  const extending = form.letter_type === 'ampliacion';
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
@@ -104,13 +120,21 @@ function Review({ api, base, fetchFile, ai, emitted, draft, setDraft, setBusy, c
     if (form.requests_info && !points.length) { setError('Indique la cantidad de puntos solicitados (de 1 a 50).'); return; }
     const missing = points.findIndex((point) => !point.text.trim() || !point.numeral.trim());
     if (form.requests_info && missing >= 0) { setError(`Complete el numeral y el texto del punto ${missing + 1}.`); return; }
+    const links = related.filter((row) => row.letter_id && (extending || row.kind !== 'concede_ampliacion'))
+      .map((row) => ({ letter_id: row.letter_id, kind: row.kind }));
+    const grant = extending ? extensionPayload(extension) : {};
+    if (extending && !links.some((link) => link.kind === 'concede_ampliacion')) {
+      setError('Elija en «Documentos relacionados» el oficio u oficios cuyo plazo se amplía.'); return;
+    }
+    if (grant.error) { setError(grant.error); return; }
     setSaving(true);
     try {
       const result = await api<{ letter: { paper_code: string }; file_code: string; request_id: string | null }>(
         `${base}/letter-drafts/${draft.id}/accept`, json('POST', {
           kind: form.kind, number: form.number || null, issued: form.issued || null, entity: form.entity, subject: form.subject,
           recipient_name: form.recipient_name.trim() || null, recipient_role: form.recipient_role.trim() || null,
-          comment: form.comment, letter_type: form.letter_type, reiterates: form.reiterative ? form.reiterates : [],
+          comment: form.comment, letter_type: form.letter_type, reference: form.reference.trim() || null,
+          related: links, extension: extending ? grant.payload : null,
           requests_info: form.requests_info, business_days: Number(form.business_days) || 5, notified: form.notified || null,
           channel: form.notified ? form.channel : '',
           points: form.requests_info ? points.map((point) => ({ ...point, summary: point.summary || summaryOf(point.text) })) : [],
@@ -129,7 +153,6 @@ function Review({ api, base, fetchFile, ai, emitted, draft, setDraft, setBusy, c
         <span>Revise cada campo y corrija lo necesario. El oficio se registra solo cuando usted acepta.</span></div></div>}
       {draft.notes && <Message kind={draft.status === 'error' ? 'error' : 'info'} value={draft.notes} />}
       {proposal.notes && draft.source !== 'manual' && <Message kind="info" value={`Observaciones de la IA: ${proposal.notes}`} />}
-      {proposal.references?.length > 0 && <p className="muted">Referencias detectadas: {proposal.references.join(' · ')}</p>}
       {draft.source !== 'manual' && draft.model && <p className="muted">Leído con {modelLabel(draft.model)}
         {draft.usage?.cost_usd != null && ` · costo aproximado US$ ${draft.usage.cost_usd.toFixed(3)}`}</p>}
       {ai && <div className="reread-actions">
@@ -155,13 +178,15 @@ function Review({ api, base, fetchFile, ai, emitted, draft, setDraft, setBusy, c
         <Field label="Tipo de oficio"><select value={form.letter_type} onChange={(event) => set({ letter_type: event.target.value as LetterType })}>
           {Object.entries(LETTER_TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
       </div>
-      <label className="check-field"><input type="checkbox" checked={form.reiterative} onChange={(event) => set({ reiterative: event.target.checked })} />
-        Es reiterativo de otro oficio</label>
-      {form.reiterative && <fieldset className="checks reiterates"><legend>Oficios que reitera</legend>
-        {emitted.length ? emitted.map((option) => <label key={option.id}><input type="checkbox" checked={form.reiterates.includes(option.id)}
-          onChange={(event) => set({ reiterates: event.target.checked ? [...form.reiterates, option.id] : form.reiterates.filter((id) => id !== option.id) })} />
-          {option.label}</label>) : <span className="muted">Aún no hay oficios emitidos registrados.</span>}
-      </fieldset>}
+      <Field label="Referencia (tal como figura en el oficio)"><textarea rows={2} maxLength={250} value={form.reference}
+        onChange={(event) => set({ reference: event.target.value })} /></Field>
+
+      <h3 className="form-section">Documentos relacionados</h3>
+      <p className="muted">Documentos que cita el oficio: elija la relación y el registro que corresponde. Así la ficha de cada uno
+        muestra el vínculo{extending ? ' y el nuevo vencimiento' : ''}.</p>
+      <RelatedEditor rows={related} onChange={setRelated} letters={letters.filter((letter) => !letter.annulled)} />
+      {extending && <><h3 className="form-section">Ampliación de plazo</h3>
+        <ExtensionFields value={extension} onChange={setExtension} /></>}
 
       <h3 className="form-section">Información solicitada</h3>
       <div className="form-grid three">

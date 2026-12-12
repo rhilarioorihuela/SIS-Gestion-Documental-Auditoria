@@ -70,6 +70,30 @@ def ocr_page(page):
     return output.stdout.decode("utf-8", "replace")
 
 
+STAMP_CHARS = 800  # texto digital que cabe en un sello o firma digital puesta sobre un escaneo
+
+
+def scanned_page(page, text):
+    """¿La página es un escaneo? Una imagen cubre la mayor parte y su texto digital es poco (un sello o una firma digital).
+
+    La mesa de partes y las firmas digitales agregan texto real a páginas escaneadas; ese texto no reemplaza al OCR.
+    """
+    if len(re.sub(r"\W", "", text)) >= STAMP_CHARS:
+        return False
+    area = abs(page.rect)
+    covered = 0.0
+    for info in page.get_image_info():
+        box = pymupdf.Rect(info["bbox"]) & page.rect
+        covered = max(covered, abs(box))
+    return area > 0 and covered / area >= 0.5
+
+
+def with_stamps(recognized, text):
+    """Texto OCR de la página con el texto digital de sus sellos o firmas, si lo hay."""
+    recognized = recognized.strip()
+    return f"{recognized}\n\n[Sellos o firmas digitales de la página]\n{text}" if text else recognized
+
+
 def pdf_parts(path):
     with pymupdf.open(path, filetype="pdf") as pdf:
         if pdf.needs_pass or len(pdf) > MAX_PAGES:
@@ -77,7 +101,7 @@ def pdf_parts(path):
         for page in pdf:
             text = page.get_text().strip()
             anchor = f"Página {page.number + 1}"
-            if len(re.sub(r"\W", "", text)) >= 12:
+            if len(re.sub(r"\W", "", text)) >= 12 and not scanned_page(page, text):
                 yield text, anchor, "PyMuPDF", "digital"
                 continue
             recognized = ocr_page(page)
@@ -86,7 +110,7 @@ def pdf_parts(path):
                     yield text, anchor, "PyMuPDF", "digital"
                 yield "", anchor, "Tesseract", "ocr_error"
                 continue
-            yield recognized, anchor, "Tesseract", "ocr"
+            yield with_stamps(recognized, text), anchor, "Tesseract", "ocr"
 
 
 def docx_parts(path):

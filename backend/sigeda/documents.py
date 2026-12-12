@@ -10,7 +10,7 @@ from openpyxl import Workbook
 from openpyxl.utils import get_column_letter
 from sqlalchemy import String, cast, exists, func, literal_column, or_, select
 
-from . import expediente, models as m, papers, schemas as s
+from . import expediente, models as m, papers, schemas as s, vigencia
 from .providers import OpenAIProvider
 from .storage import LocalStorage, register_document
 from .worker import process_document
@@ -33,7 +33,7 @@ def enqueue(ctx, job):
 @audits.get("/documents")
 def documents(ctx: Access, group: str | None = None, status: str | None = None, q: str | None = None,
               limit: int = 2000, offset: int = 0):
-    query = ctx.query(m.Document)
+    query = ctx.query(m.Document).where(vigencia.visible_document())  # sin los archivos de comunicaciones anuladas
     if group:
         query = query.where(m.Document.group == group)
     if status:
@@ -150,6 +150,7 @@ def search(data: s.SearchInput, ctx: Access):
     escaped = data.query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     pattern = f"%{escaped}%"
     group = [m.Document.group == data.group] if data.group else []
+    group.append(vigencia.visible_document())  # el buscador no encuentra lo anulado
     common = ctx.query(m.Chunk).join(m.Document, (m.Document.id == m.Chunk.document_id)
                                      & (m.Document.audit_id == m.Chunk.audit_id)).where(*group)
     matches = list(ctx.db.scalars(common.where(

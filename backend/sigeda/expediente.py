@@ -35,13 +35,23 @@ Cómo localizar la información necesaria para responder una pregunta de auditor
    ESTADO_VALIDACION indica si la relación fue confirmada por la comisión o solo importada/propuesta.
 3. DOCUMENTOS: con el ID_DOCUMENTO obtenga RUTA_ORGANIZADA, que es la ruta del archivo dentro de este expediente.
    Lea únicamente esos archivos. ESTADO HISTORICO indica que el original aún no está en el expediente.
-4. CORRESPONDENCIA: relación completa de códigos C1 (emitidos) y C2 (recibidos), qué responde a qué y sus archivos.
+4. CORRESPONDENCIA: relación completa de códigos C1 (emitidos) y C2 (recibidos) y sus archivos. RELACIONADO_CON indica
+   a qué documento responde cada uno y, entre paréntesis, si lo reitera, le amplía el plazo o lo cita como antecedente.
 
 Códigos C: C1.<parte>.<n> documento emitido; C2.<parte>.<n> documento recibido; <código>.<m> sus archivos.
 Parte 1 = Planeamiento (Estudio Previo); Parte 2 = Planificación, Ejecución y Elaboración de Informe.
 Los contenidos de archivos comprimidos se encuentran en la carpeta "<código> - <nombre> (contenido)".
 El expediente contiene información reservada de la auditoría: no lo comparta fuera de la comisión.
 """
+
+
+RELATION_TEXT = {"reitera": "reitera", "concede_ampliacion": "amplía su plazo", "referencia": "antecedente",
+                 "solicita_ampliacion": "solicita ampliación", "complementa": "complementa", "adjunta": "adjunta"}
+
+
+def relation_text(code, kind):
+    """Código del documento relacionado; si no es una respuesta, con el tipo de relación entre paréntesis."""
+    return code if kind == "responde" or not code else f"{code} ({RELATION_TEXT.get(kind, kind)})"
 
 
 def clean(value, limit=90):
@@ -210,7 +220,7 @@ def index_sheets(ctx, layout=None):
         if occurrence.letter_id and occurrence.paper_code:
             files[occurrence.letter_id].append(occurrence.paper_code)
     for letter in sorted(layout.letters.values(), key=lambda letter: (letter.direction, code_sort_key(letter.paper_code))):
-        answers = [layout.letters[link.target_id].paper_code for link in layout.links[letter.id]]
+        answers = [relation_text(layout.letters[link.target_id].paper_code, link.kind) for link in layout.links[letter.id]]
         correspondence.append([
             letter.paper_code, "EMITIDO" if letter.direction == "emitida" else "RECIBIDO", letter.part, letter.kind,
             letter.number, iso(letter.issued), letter.entity, letter.subject, ", ".join(filter(None, answers)) or None,
@@ -219,7 +229,7 @@ def index_sheets(ctx, layout=None):
     order = ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS"]
     result = [(name, columns[name], sheets[name]) for name in order]
     result.append(("CORRESPONDENCIA", ["CODIGO", "TIPO", "PARTE", "CLASE_DOCUMENTO", "NUMERO", "FECHA", "ENTIDAD", "ASUNTO",
-                                       "RESPONDE_A", "ARCHIVOS", "CARPETA", "CODIGO_ORIGINAL"], correspondence))
+                                       "RELACIONADO_CON", "ARCHIVOS", "CARPETA", "CODIGO_ORIGINAL"], correspondence))
     result.append(("LEEME", ["GUIA"], [[line] for line in README.splitlines()]
                    + [[f"Auditoría {layout.audit.code} · {layout.audit.entity} · Etapa: {m.STAGE_LABELS[layout.audit.stage]}"]]))
     return result

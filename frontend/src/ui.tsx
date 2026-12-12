@@ -180,7 +180,7 @@ export function letterData(form: FormData) {
     entity: value(form, 'entity'), unit: nullable(form, 'unit'), reference: nullable(form, 'reference'), subject: value(form, 'subject'), comment: value(form, 'comment') };
 }
 
-export const CHANNELS = ['Correo electrónico', 'SGD virtual', 'SGD presencial', 'WhatsApp', 'Mesa de partes virtual',
+export const CHANNELS = ['Correo electrónico', 'Casilla Electrónica - CGR', 'SGD virtual', 'SGD presencial', 'WhatsApp', 'Mesa de partes virtual',
   'Mesa de partes presencial', 'Enlace de Google Drive', 'Otros medios'];
 
 export function Channel({ initial, name = 'channel' }: { initial?: string; name?: string }) {

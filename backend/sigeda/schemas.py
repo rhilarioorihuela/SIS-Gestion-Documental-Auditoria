@@ -9,6 +9,9 @@ from .feriados import REGIONS
 Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=250)]
 Long = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
 Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Optional250 = Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None
+# Motivo obligatorio de toda anulación o corrección: queda en la bitácora de la auditoría.
+Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
 
 
 class Input(BaseModel):
@@ -127,6 +130,45 @@ class OutgoingPoint(Input):
     summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] = ""
 
 
+class RelatedLink(Input):
+    """Documento registrado que cita el oficio: lo reitera, le amplía el plazo, le responde o es su antecedente."""
+
+    letter_id: UUID
+    kind: Literal["reitera", "concede_ampliacion", "responde", "referencia"]
+
+
+class ExtensionGrant(Input):
+    """Decisión de un oficio de ampliación de plazo. Los días se cuentan desde el vencimiento vigente."""
+
+    decision: Literal["concedida", "parcial", "denegada"]
+    days: int | None = Field(default=None, ge=1, le=260)
+    requested_days: int | None = Field(default=None, ge=1, le=260)
+    effective: date | None = None  # notificación de la ampliación; si falta, se usa la fecha del oficio
+
+    @model_validator(mode="after")
+    def check_days(self):
+        if self.decision == "denegada":
+            self.days = None
+        elif not self.days:
+            raise ValueError("Indique los días hábiles concedidos.")
+        elif self.decision == "parcial" and self.requested_days and self.days >= self.requested_days:
+            raise ValueError("En una ampliación parcial se conceden menos días de los solicitados.")
+        return self
+
+
+class ExtensionRegistration(ExtensionGrant):
+    """Ampliación registrada o corregida desde la ficha de un oficio de ampliación ya registrado."""
+
+    targets: list[UUID] = Field(min_length=1, max_length=20)
+    reason: Reason | None = None
+
+
+def unique_related(links):
+    keys = [(link.letter_id, link.kind) for link in links]
+    if len(set(keys)) != len(keys):
+        raise ValueError("Hay documentos relacionados repetidos.")
+
+
 class OutgoingAccept(Input):
     """Oficio emitido revisado por el auditor a partir de la propuesta (IA o manual)."""
 
@@ -139,7 +181,9 @@ class OutgoingAccept(Input):
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
     comment: str = Field(default="", max_length=12000)
     letter_type: Literal["requerimiento", "ampliacion", "comunicacion"]
-    reiterates: list[UUID] = Field(default_factory=list, max_length=20)
+    reference: Optional250 = None
+    related: list[RelatedLink] = Field(default_factory=list, max_length=40)
+    extension: ExtensionGrant | None = None
     requests_info: bool = False
     business_days: int = Field(default=5, ge=1, le=260)
     notified: date | None = None
@@ -153,6 +197,15 @@ class OutgoingAccept(Input):
         if not self.requests_info:
             self.points = []
         self.number = self.number or None
+        unique_related(self.related)
+        extended = [link for link in self.related if link.kind == "concede_ampliacion"]
+        if self.letter_type == "ampliacion":
+            if not extended:
+                raise ValueError("Elija el oficio u oficios cuyo plazo se amplía.")
+            if self.extension is None:
+                raise ValueError("Indique la decisión de la ampliación y los días concedidos.")
+        elif extended or self.extension:
+            raise ValueError("Solo un oficio de ampliación de plazo amplía plazos. Revise el tipo de oficio.")
         return self
 
 
@@ -169,11 +222,6 @@ class LetterInput(Input):
     unit: Short | None = None
     reference: Short | None = None
     comment: str = Field(default="", max_length=12000)
-
-
-# Motivo obligatorio de toda anulación o corrección: queda en la bitácora de la auditoría.
-Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
-Optional250 = Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None
 
 
 class AnnulInput(Input):
@@ -194,13 +242,17 @@ class LetterCorrection(Input):
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
     comment: str = Field(default="", max_length=12000)
     letter_type: Literal["requerimiento", "ampliacion", "comunicacion"] | None = None
-    reiterates: list[UUID] | None = Field(default=None, max_length=20)  # None: no se modifican
+    related: list[RelatedLink] | None = Field(default=None, max_length=40)  # None: no se modifican
     reason: Reason
 
     @model_validator(mode="after")
     def blank_is_empty(self):
         for name in ("number", "recipient_name", "recipient_role", "unit", "reference"):
             setattr(self, name, getattr(self, name) or None)
+        if self.related is not None:
+            unique_related(self.related)
+            if any(link.kind == "concede_ampliacion" for link in self.related):
+                raise ValueError("Los oficios cuyo plazo se amplía se corrigen en «Ampliación de plazo».")
         return self
 
 
@@ -243,9 +295,48 @@ class NotificationInput(Input):
 
 class ExtensionInput(Input):
     reference: Annotated[str, Field(min_length=1, max_length=150)]
-    decision: Literal["solicitada", "concedida", "denegada"]
+    decision: Literal["solicitada", "concedida", "parcial", "denegada"]
     effective: date | None = None
     granted_due: date | None = None
+
+
+class IncomingLink(Input):
+    """Documento que cita lo recibido: el oficio de la comisión que responde o cuyo plazo pide ampliar, una respuesta
+    anterior de la entidad que complementa, o un antecedente."""
+
+    letter_id: UUID
+    kind: Literal["responde", "solicita_ampliacion", "complementa", "referencia"]
+
+
+class IncomingAccept(Input):
+    """Documento recibido de la entidad (con sus anexos) revisado por el auditor a partir de la propuesta."""
+
+    kind: Literal["Oficio", "Carta", "Memorando", "Informe", "Correo", "Otro"] = "Oficio"
+    number: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
+    issued: date | None = None
+    entity: Short
+    unit: Optional250 = None
+    subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
+    reference: Optional250 = None
+    comment: str = Field(default="", max_length=12000)
+    related: list[IncomingLink] = Field(default_factory=list, max_length=40)
+    requested_days: Annotated[int, Field(ge=1, le=260)] | None = None
+    received: date
+    channel: Annotated[Code, Field(max_length=60)]
+    sgd_codes: list[Code] = Field(default_factory=list, max_length=20)
+    completeness: Literal["parcial", "completa"] = "parcial"
+    attachments: list[UUID] = Field(default_factory=list, max_length=1000)  # anexos que se registran, en orden
+
+    @model_validator(mode="after")
+    def check(self):
+        unique_related(self.related)
+        if self.requested_days and not any(link.kind == "solicita_ampliacion" for link in self.related):
+            raise ValueError("Indique el oficio de la comisión cuyo plazo solicita ampliar la entidad.")
+        if self.issued and self.received < self.issued:
+            raise ValueError("La fecha de recepción es anterior a la fecha del documento.")
+        if len(set(self.attachments)) != len(self.attachments):
+            raise ValueError("Hay anexos repetidos.")
+        return self
 
 
 class ReceiptInput(Input):

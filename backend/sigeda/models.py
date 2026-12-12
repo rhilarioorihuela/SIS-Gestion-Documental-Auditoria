@@ -238,6 +238,9 @@ class LetterDraft(Scoped, Base):
     __tablename__ = "letter_drafts"
     __table_args__ = scoped(ref("document_id", "documents"), ref("letter_id", "correspondence"))
     document_id: Mapped[str] = mapped_column(String(36))
+    direction: Mapped[str] = mapped_column(String(10), default="emitida")
+    # Anexos de un envío recibido, en el orden en que tomarán su código: [{document_id, name, size, duplicate_of}].
+    attachments: Mapped[list] = mapped_column(JSONB, default=list)
     status: Mapped[str] = mapped_column(String(20), default="lista")
     source: Mapped[str] = mapped_column(String(20), default="manual")
     proposal: Mapped[dict] = mapped_column(JSONB, default=dict)
@@ -353,13 +356,22 @@ class Notification(Scoped, Base):
 
 class Extension(Scoped, Base):
     __tablename__ = "deadline_extensions"
-    __table_args__ = scoped(ref("request_id", "requests"))
+    __table_args__ = scoped(ref("request_id", "requests"), ref("letter_id", "correspondence"))
     request_id: Mapped[str] = mapped_column(String(36), index=True)
     reference: Mapped[str] = mapped_column(String(150))
     decision: Mapped[str] = mapped_column(String(20))
     effective: Mapped[date | None] = mapped_column(Date)
     granted_due: Mapped[date | None] = mapped_column(Date)
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    # Ampliación concedida con un oficio emitido: días hábiles contados desde el día siguiente a base_due
+    # (el vencimiento vigente antes de esta ampliación). Las registradas a mano solo traen granted_due.
+    letter_id: Mapped[str | None] = mapped_column(String(36))
+    days: Mapped[int | None] = mapped_column(Integer)
+    requested_days: Mapped[int | None] = mapped_column(Integer)
+    base_due: Mapped[date | None] = mapped_column(Date)
+
+
+GRANTS = ("concedida", "parcial")  # decisiones que otorgan un nuevo vencimiento
 
 
 class Receipt(Scoped, Base):

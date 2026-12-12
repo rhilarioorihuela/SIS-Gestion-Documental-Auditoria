@@ -31,6 +31,7 @@ def test_free_text_reception():
     assert channel("Mesa de partes virtual (SGD)") == "Mesa de partes virtual"
     assert channel("Mesa de partes presencial") == "Mesa de partes presencial"
     assert channel("correo del 04.11.2026") == "Correo electrónico"
+    assert channel("Casilla electrónica de la CGR") == "Casilla Electrónica - CGR"
     assert channel("") == ""
     assert reception_date("correo del 04.11.2026") == "2026-11-04"
     assert reception_date("Mesa de partes presencial") is None  # nunca se usa la fecha de emisión
@@ -116,24 +117,55 @@ def test_outgoing_proposal_normalization():
     long_text = "Remitir copia de los informes de supervisión de las obras ejecutadas durante los años 2024 y 2025"
     assert summary_of(long_text, "Informes de supervisión de obras 2024-2025") == "Informes de supervisión de obras 2024-2025"
     assert len(summary_of(long_text, long_text)) == 50
-    letters = [SimpleNamespace(id="a1", paper_code="C1.1.1", number="001-2026-CG/ADE"),
-               SimpleNamespace(id="a2", paper_code="C1.1.2", number="002-2026-CG/ADE")]
+    letters = [SimpleNamespace(id="a1", paper_code="C1.1.1", number="001-2026-CG/ADE", direction="emitida"),
+               SimpleNamespace(id="a2", paper_code="C1.1.2", number="002-2026-CG/ADE", direction="emitida"),
+               SimpleNamespace(id="b1", paper_code="C2.1.1", number="368-2026-GRL/GGR", direction="recibida")]
     data = {
         "tipo_documento": "Oficio", "numero": "005-2026-CG/ADE", "fecha": "2026-11-20", "asunto": "Reitera pedido",
         "entidad_destinataria": "Gobierno Regional de Lima", "destinatario_nombre": "ING. JUAN PÉREZ ROJAS",
-        "destinatario_cargo": "Gerente General Regional", "tipo_oficio": "requerimiento", "es_reiterativo": True,
-        "reitera_a": [{"codigo": None, "numero": "Oficio N.° 002-2026-CG/ADE"}, {"codigo": "C1.1.1", "numero": "001"},
-                      {"codigo": None, "numero": "099-2025-XYZ"}],
+        "destinatario_cargo": "Gerente General Regional", "tipo_oficio": "requerimiento", "ampliacion": None,
+        "documentos_citados": [{"codigo": None, "numero": "Oficio N.° 002-2026-CG/ADE", "relacion": "reitera"},
+                               {"codigo": "C1.1.1", "numero": "001", "relacion": "reitera"},
+                               {"codigo": None, "numero": "099-2025-XYZ", "relacion": "reitera"}],
         "solicita_informacion": True, "plazo_dias_habiles": 5, "referencias": ["Oficio N.° 002-2026-CG/ADE"],
         "observaciones": "", "puntos": [{"numeral": "1", "texto": f"Punto {n} " + "x" * n, "resumen": "R" * 60} for n in range(1, 56)],
     }
     result = normalize(data, letters)
-    assert result["reiterates"] == ["a2", "a1"] and "099-2025-XYZ" in result["notes"]
+    assert [(r["letter_id"], r["kind"]) for r in result["related"]] == [("a2", "reitera"), ("a1", "reitera"), (None, "reitera")]
+    assert "099-2025-XYZ" in result["notes"] and result["extension"] is None
     assert len(result["points"]) == 50 and len({p["numeral"] for p in result["points"]}) == 50
     assert all(len(p["summary"]) <= 50 for p in result["points"])
     assert result["business_days"] == 5 and result["issued"] == "2026-11-20" and result["requests_info"]
     assert (result["entity"], result["recipient_name"], result["recipient_role"]) == (
         "Gobierno Regional de Lima", "ING. JUAN PÉREZ ROJAS", "Gerente General Regional")
+
+
+def test_outgoing_extension_proposal():
+    """Oficio de ampliación: citas agrupadas separadas, relación según el origen y días concedidos."""
+    from types import SimpleNamespace
+    from sigeda.oficios import normalize, split_cited
+
+    assert split_cited("Oficio N° 001 y 002-2026-CG/OCE de 14 de agosto") == [
+        "Oficio N° 001-2026-CG/OCE de 14 de agosto", "Oficio N° 002-2026-CG/OCE de 14 de agosto"]
+    assert split_cited("Oficios 003, 004 y 005-2026-X") == ["Oficios 003-2026-X", "Oficios 004-2026-X", "Oficios 005-2026-X"]
+    assert split_cited("Oficio N° 368-2026-GRL/GGR") == ["Oficio N° 368-2026-GRL/GGR"]
+    letters = [SimpleNamespace(id="r1", paper_code="C1.1.2", number="001-2026-CG/OCE", direction="emitida"),
+               SimpleNamespace(id="r2", paper_code="C1.1.3", number="002-2026-CG/OCE", direction="emitida"),
+               SimpleNamespace(id="e1", paper_code="C2.1.1", number="368-2026-GRL/GGR", direction="recibida")]
+    data = {"tipo_documento": "Oficio", "numero": "003-2026-CG/OCE", "fecha": "2026-08-20", "asunto": "Ampliación",
+            "entidad_destinataria": "GRL", "destinatario_nombre": None, "destinatario_cargo": None,
+            "tipo_oficio": "ampliacion", "solicita_informacion": False, "plazo_dias_habiles": None, "puntos": [],
+            "documentos_citados": [{"numero": "Oficio N° 001 y 002-2026-CG/OCE", "codigo": None, "relacion": "amplia_plazo"},
+                                   {"numero": "Oficio N° 368-2026-GRL/GGR", "codigo": None, "relacion": "amplia_plazo"}],
+            "ampliacion": {"decision": "parcial", "dias_concedidos": 5, "dias_solicitados": 10},
+            "referencias": ["Oficio N° 368-2026-GRL/GGR", "Ley N° 27785"], "observaciones": ""}
+    result = normalize(data, letters)
+    assert [(r["letter_id"], r["kind"]) for r in result["related"]] == [
+        ("r1", "concede_ampliacion"), ("r2", "concede_ampliacion"), ("e1", "responde")]  # lo de la entidad se responde
+    assert result["extension"] == {"decision": "parcial", "days": 5, "requested_days": 10}
+    assert result["reference"] == "Oficio N° 368-2026-GRL/GGR; Ley N° 27785"
+    denied = normalize({**data, "ampliacion": {"decision": "denegada", "dias_concedidos": 3, "dias_solicitados": None}}, letters)
+    assert denied["extension"]["days"] is None
 
 
 def test_outgoing_pdf_source(tmp_path, monkeypatch):
@@ -155,5 +187,52 @@ def test_outgoing_pdf_source(tmp_path, monkeypatch):
     monkeypatch.setattr(oficios, "ocr_page", lambda page: "OFICIO N.° 002-2026-CG/ADE reconocido por Tesseract en el servidor")
     pages, source = oficios.read_pdf(scanned)
     assert source == "ocr" and "Tesseract" in pages[0]
+    # Escaneo con sello de firma digital (mesa de partes): el poco texto digital no evita el OCR y se conserva
+    stamped = tmp_path / "sellado.pdf"
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        image = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 80), False)
+        image.clear_with(200)
+        page.insert_image(page.rect, pixmap=image)
+        page.insert_text((60, 780), "Firmado digitalmente por MESA DE PARTES VIRTUAL Motivo: Documento Recibido Fecha: 18-08-2026")
+        pdf.save(stamped)
+    pages, source = oficios.read_pdf(stamped)
+    assert source == "ocr" and pages[0].startswith("OFICIO N.° 002") and "MESA DE PARTES" in pages[0]
+    assert not extraction.scanned_page(pymupdf.open(digital)[0], "texto")  # sin imagen: es digital
     monkeypatch.setenv("TESSERACT_CMD", "C:/no/existe/tesseract.exe")
     assert extraction.tesseract_command() == "C:/no/existe/tesseract.exe"
+
+
+def test_incoming_proposal_normalization():
+    """Lo recibido: relaciones coherentes con el origen, ampliación pedida, recepción y anexos mencionados."""
+    from types import SimpleNamespace
+    from sigeda.respuestas import normalize
+
+    letters = [SimpleNamespace(id="a1", paper_code="C1.1.1", number="001-2026-CG/OCE-AD-SCI-GRL", direction="emitida"),
+               SimpleNamespace(id="a2", paper_code="C1.1.2", number="004-2026-CG/OCE-AD-SCI-GRL", direction="emitida"),
+               SimpleNamespace(id="b1", paper_code="C2.1.1", number="368-2026-GRL/GGR", direction="recibida")]
+    data = {
+        "tipo_documento": "Oficio", "numero": "783-2026-GRL/GRI/DRTC-D", "fecha": "2026-11-20", "asunto": "Remite información",
+        "entidad_remitente": "Gobierno Regional de Lima", "dependencia_remitente": "Dirección Regional de Transportes",
+        "documentos_citados": [
+            {"codigo": None, "numero": "Oficio N.° 001-2026-CG/OCE-AD-SCI-GRL", "relacion": "responde"},
+            {"codigo": "C1.1.2", "numero": "004-2026-CG/OCE-AD-SCI-GRL", "relacion": "solicita_ampliacion"},
+            {"codigo": None, "numero": "368-2026-GRL/GGR", "relacion": "responde"},  # es de la entidad: complementa
+            {"codigo": None, "numero": "Informe N.° 12-2026-GRL/SGA", "relacion": "antecedente"}],
+        "ampliacion_solicitada": {"dias_solicitados": 10}, "fecha_recepcion": "2026-11-21",
+        "medio_recepcion": "Casilla Electrónica - CGR", "codigos_sgd": ["4476435", ""], "puntos_atendidos": ["1", "3"],
+        "responde_todo": False, "anexos_mencionados": ["Plan operativo 2026", "Actas"], "referencias": ["Oficio N.° 001"],
+        "observaciones": "",
+    }
+    result = normalize(data, letters)
+    assert [(r["letter_id"], r["kind"]) for r in result["related"]] == [
+        ("a1", "responde"), ("a2", "solicita_ampliacion"), ("b1", "complementa"), (None, "referencia")]
+    assert result["extension_request"] == {"days": 10} and "Informe N.° 12-2026-GRL/SGA" in result["notes"]
+    assert (result["received"], result["channel"], result["sgd_codes"]) == ("2026-11-21", "Casilla Electrónica - CGR", ["4476435"])
+    assert result["completeness"] == "parcial" and result["listed_attachments"] == ["Plan operativo 2026", "Actas"]
+    assert result["unit"] == "Dirección Regional de Transportes" and result["answered_points"] == ["1", "3"]
+    # Correo impreso sin número, medio desconocido y ampliación sin oficio identificado
+    mail = normalize({**data, "tipo_documento": "Correo", "numero": None, "medio_recepcion": "Fax", "fecha_recepcion": "21/11/2026",
+                      "documentos_citados": [], "ampliacion_solicitada": {"dias_solicitados": None}, "responde_todo": True}, letters)
+    assert (mail["kind"], mail["number"], mail["channel"], mail["received"]) == ("Correo", None, None, None)
+    assert mail["extension_request"] == {"days": None} and "Pide ampliación" in mail["notes"] and mail["completeness"] == "completa"

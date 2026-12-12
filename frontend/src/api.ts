@@ -33,28 +33,70 @@ export type LetterType = 'requerimiento' | 'ampliacion' | 'comunicacion';
 export interface OutgoingPoint { numeral: string; text: string; summary: string }
 export interface OutgoingProposal {
   kind: string; number: string | null; issued: string | null; subject: string; entity: string | null; recipient_name?: string | null; recipient_role?: string | null; letter_type: LetterType;
-  reiterative: boolean; reiterates: string[]; requests_info: boolean; business_days: number | null; points: OutgoingPoint[];
+  related?: ProposedRelated[]; extension?: ExtensionProposal | null; reference?: string | null;
+  reiterates?: string[]; requests_info: boolean; business_days: number | null; points: OutgoingPoint[];
   references: string[]; notes: string;
 }
+/** Vínculo entre documentos: reitera, amplía el plazo, responde o antecedente. */
+export type RelationKind = 'reitera' | 'concede_ampliacion' | 'responde' | 'referencia' | 'solicita_ampliacion' | 'complementa';
+/** Documento citado que propone la IA; letter_id es null si aún no está registrado. */
+export interface ProposedRelated { cited?: string | null; kind: RelationKind; letter_id: string | null }
+export type ExtensionDecision = 'concedida' | 'parcial' | 'denegada';
+export interface ExtensionProposal { decision: ExtensionDecision; days: number | null; requested_days: number | null }
 export interface LetterDraft {
   id: string; status: 'lista' | 'error' | 'aceptada' | 'descartada'; source: 'texto' | 'ocr' | 'imagen' | 'manual';
   proposal: OutgoingProposal; notes: string; model: string | null; created: string; usage?: { cost_usd?: number };
   document: { id: string; name: string; size: number };
 }
 export interface DraftList { items: LetterDraft[]; ai: boolean; types: Record<LetterType, string> }
+/** Propuesta de registro de un documento recibido de la entidad (documento principal del envío). */
+export interface IncomingProposal {
+  kind: string; number: string | null; issued: string | null; subject: string; entity: string | null; unit: string | null;
+  related: ProposedRelated[]; extension_request: { days: number | null } | null; received: string | null; channel: string | null;
+  sgd_codes: string[]; answered_points: string[]; completeness: 'parcial' | 'completa'; listed_attachments: string[];
+  references: string[]; reference: string | null; notes: string;
+}
+/** Anexo subido al envío: toma su código (C2.p.n.m) al aceptar. duplicate_of indica si ya estaba registrado. */
+export interface DraftAttachment { document_id: string; name: string; size: number; path?: string; duplicate_of: string | null }
+/** Relación de un archivo con un punto del requerimiento (evidencia). */
+export type AnnexRelationType = 'DIRECTA' | 'PARCIAL' | 'COMPLEMENTARIA' | 'REFERENCIAL' | 'NO_DETERMINADA';
+export interface AnnexRelation {
+  id: string; request_id: string; item_id: string | null; relation_type: AnnexRelationType | null; confidence: string | null;
+  state: 'propuesta' | 'confirmada' | 'rechazada'; source: string; justification: string;
+}
+export interface AnnexFile {
+  occurrence_id: string; document_id: string; paper_code: string | null; path: string; name: string; size: number; mime: string;
+  status: string; main: boolean; description: string | null; relations: AnnexRelation[];
+}
+export interface AnnexRequest { id: string; letter_id: string; code: string; label: string; items: { id: string; numeral: string; summary: string; text: string }[] }
+export interface AnnexPanel {
+  letter: { id: string; paper_code: string; kind: string; number: string | null; subject: string; annulled: boolean };
+  requests: AnnexRequest[]; files: AnnexFile[]; ai: boolean; estimate: { files: number; usd: number };
+}
+export interface IncomingDraft extends Omit<LetterDraft, 'proposal'> { proposal: IncomingProposal; attachments: DraftAttachment[] }
+export interface IncomingDraftList { items: IncomingDraft[]; ai: boolean; kinds: string[]; channels: string[] }
 export interface LetterFile { id: string; document_id: string; paper_code: string | null; name: string; main?: boolean }
 export interface LetterSummary {
   id: string; paper_code: string | null; kind: string; number: string | null; subject: string; direction: string; annulled: boolean;
 }
 export interface HistoryEntry {
   id: string; action: string; created: string; actor: string;
-  details: { reason?: string; numeral?: string; text?: string; changes?: Record<string, { antes: unknown; ahora: unknown }> };
+  details: {
+    reason?: string; numeral?: string; text?: string; changes?: Record<string, { antes: unknown; ahora: unknown }>;
+    by?: string; decision?: string; days?: number | null; granted_due?: string | null; targets?: string[];
+  };
 }
 /** Ficha de una comunicación: datos, archivos, vínculos, requerimiento con sus puntos e historial. */
 export interface LetterSheet extends Letter {
   letter_type?: LetterType | null; files: LetterFile[]; receipts: Receipt[];
-  reiterates: LetterSummary[]; reiterated_by: LetterSummary[]; responds_to: LetterSummary[]; responses: LetterSummary[];
+  related: RelatedEntry[]; related_by: RelatedEntry[]; extension: ExtensionView | null;
   request: RequestRecord | null; history: HistoryEntry[];
+}
+export type RelatedEntry = LetterSummary & { relation: RelationKind | string };
+/** Ampliación que concede un oficio: decisión, días y, por oficio ampliado, vencimiento anterior y nuevo. */
+export interface ExtensionView {
+  decision: ExtensionDecision; days: number | null; requested_days: number | null; effective: string | null;
+  targets: (LetterSummary & { base_due: string | null; granted_due: string | null })[];
 }
 export interface SupervisionSummary {
   parts: Record<'1' | '2', { emitida: number; recibida: number; anulada: number }>;
@@ -63,7 +105,10 @@ export interface SupervisionSummary {
     due: string | null; deadline: string; response: 'sin_respuesta' | 'parcial' | 'completa'; overdue: boolean }[];
 }
 export interface Notification { effective: string; channel: string; reference: string; document_id: string | null }
-export interface Extension { id: string; reference: string; decision: string; effective: string | null; granted_due: string | null }
+export interface Extension {
+  id: string; reference: string; decision: string; effective: string | null; granted_due: string | null;
+  letter_id?: string | null; days?: number | null; requested_days?: number | null; base_due?: string | null;
+}
 export interface RequestRecord {
   id: string; letter: Letter; due: string | null; original_due: string | null; deadline: string;
   notification: Notification | null; business_days: number; items?: Item[]; responses?: Letter[]; extensions: Extension[];
@@ -142,7 +187,30 @@ function request(path: string, token: string, options: RequestInit) {
   const headers = new Headers(options.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (typeof options.body === 'string') headers.set('Content-Type', 'application/json');
-  return fetch(`/api/v1${path}`, { ...options, headers });
+  return fetch(`/api/v1${path}`, { ...options, headers }).catch((reason) => {
+    // El pedido no llegó al servidor: el navegador no pudo leer el archivo o se cortó la conexión.
+    throw new NetworkError(reason instanceof Error ? reason.message : String(reason));
+  });
+}
+
+export class NetworkError extends Error {
+  constructor(detail: string) {
+    super('No llegó al servidor: el navegador no pudo leer el archivo o se cortó la conexión. Si el archivo está en Google Drive '
+      + 'u OneDrive, verifique que esté descargado en el equipo; que no se haya movido, renombrado ni esté abierto en otro programa.');
+    this.name = 'NetworkError';
+    this.cause = detail;
+  }
+}
+
+/** Reintenta un envío que no llegó al servidor (hasta 3 intentos, con pausa creciente). Los rechazos del servidor no se reintentan. */
+export async function withRetry<T>(send: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await send(); }
+    catch (reason) {
+      if (!(reason instanceof NetworkError) || attempt >= attempts) throw reason;
+      await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+    }
+  }
 }
 
 export function fileFetcher(token: string, onExpired: () => void): FileFetcher {
