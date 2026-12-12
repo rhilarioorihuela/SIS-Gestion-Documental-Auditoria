@@ -859,6 +859,25 @@ def test_annex_files_later(context):
                          files={"file": ("pei-correcto.txt", uuid4().bytes, "text/plain")})
     assert replaced["paper_code"] == f"{code}.2" and replaced["path"] == "Carpeta faltante/P1/pei-correcto.txt"
     main = by_code[code]["occurrence_id"]
+
+    # Un anexo amplía al principal u otro archivo del mismo documento; sin ciclos y sin que el principal amplíe a otro
+    by_code = {f["paper_code"]: f for f in user.call("GET", files)["files"]}
+    pei, poi = by_code[f"{code}.2"]["occurrence_id"], by_code[f"{code}.1"]["occurrence_id"]
+    user.call("PUT", f"{files}/{poi}/complements", json={"target_id": main})
+    user.call("PUT", f"{files}/{pei}/complements", json={"target_id": poi})
+    assert "mutuamente" in user.call("PUT", f"{files}/{poi}/complements", 422, json={"target_id": pei})["detail"]
+    user.call("PUT", f"{files}/{main}/complements", 422, json={"target_id": poi})
+    user.call("PUT", f"{files}/{poi}/complements", 422, json={"target_id": poi})
+    links = {f["paper_code"]: f["complements"] for f in user.call("GET", files)["files"]}
+    assert links[f"{code}.1"]["paper_code"] == code and links[f"{code}.2"]["paper_code"] == f"{code}.1"
+    replaced_poi = user.call("POST", f"{files}/{poi}/replace", 201, files={"file": ("poi-v2.txt", uuid4().bytes, "text/plain")})
+    links = {f["paper_code"]: f for f in user.call("GET", files)["files"]}
+    assert links[f"{code}.1"]["complements"]["paper_code"] == code  # el reemplazo conserva su vínculo
+    assert links[f"{code}.2"]["complements"]["occurrence_id"] == replaced_poi["occurrence_id"]  # y quien lo ampliaba lo sigue
+    user.call("PUT", f"{files}/{pei}/complements", json={"target_id": None})
+    assert links[f"{code}.1"]["document_id"] != by_code[f"{code}.1"]["document_id"]
+    by_code = {f["paper_code"]: f for f in user.call("GET", files)["files"]}
+    assert by_code[f"{code}.2"]["complements"] is None
     user.call("POST", f"{files}/{main}/retire", 422)  # el principal no se retira aquí
     user.call("POST", f"{files}/{main}/replace", 422, files={"file": ("x.txt", uuid4().bytes, "text/plain")})
 

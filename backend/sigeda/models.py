@@ -403,7 +403,7 @@ class Occurrence(Scoped, Base):
     __tablename__ = "document_occurrences"
     __table_args__ = scoped(
         ref("document_id", "documents"), ref("letter_id", "correspondence"),
-        ref("receipt_id", "receipts"), ref("package_id", "packages"),
+        ref("receipt_id", "receipts"), ref("package_id", "packages"), ref("complements_id", "document_occurrences"),
         UniqueConstraint("audit_id", "package_id", "path"),
     )
     document_id: Mapped[str] = mapped_column(String(36), index=True)
@@ -419,6 +419,8 @@ class Occurrence(Scoped, Base):
     seq: Mapped[int | None] = mapped_column(Integer)
     paper_code: Mapped[str | None] = mapped_column(String(40))
     annulled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Archivo del mismo documento que este anexo amplía o detalla (por ejemplo, el documento principal).
+    complements_id: Mapped[str | None] = mapped_column(String(36))
 
 
 JOB_STATES = ("pendiente", "procesando", "completo", "parcial", "error", "cancelado")

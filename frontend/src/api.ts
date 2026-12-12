@@ -67,6 +67,8 @@ export interface AnnexRelation {
 export interface AnnexFile {
   occurrence_id: string; document_id: string; paper_code: string | null; path: string; name: string; size: number; mime: string;
   status: string; main: boolean; description: string | null; relations: AnnexRelation[];
+  /** Archivo del mismo documento que este anexo amplía o detalla. */
+  complements: { occurrence_id: string; paper_code: string | null } | null;
 }
 export interface AnnexRequest { id: string; letter_id: string; code: string; label: string; items: { id: string; numeral: string; summary: string; text: string }[] }
 export interface AnnexPanel {

@@ -1,4 +1,4 @@
-import { Check, ChevronRight, ExternalLink, FileText, Folder, FolderUp, Loader2, Paperclip, Plus, RefreshCw, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
+import { Check, ChevronRight, CornerDownRight, ExternalLink, FileText, Folder, FolderUp, Link2, Loader2, Paperclip, Plus, RefreshCw, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnnexFile, AnnexPanel, AnnexRelation, AnnexRelationType, Client, FileFetcher, Receipt } from './api';
 import { json, withRetry } from './api';
@@ -22,7 +22,7 @@ const live = (file: AnnexFile) => file.relations.filter((relation) => relation.s
 
 function matches(file: AnnexFile, filter: Filter, text: string) {
   const relations = live(file);
-  const ok = filter === 'todos' || (filter === 'sin' && !relations.length && !file.main)
+  const ok = filter === 'todos' || (filter === 'sin' && !relations.length && !file.main && !file.complements)
     || (filter === 'propuestas' && relations.some((relation) => relation.state === 'propuesta'))
     || (filter === 'confirmados' && relations.some((relation) => relation.state === 'confirmada'))
     || (filter === 'no_determinados' && relations.some((relation) => relation.relation_type === 'NO_DETERMINADA'));
@@ -58,7 +58,7 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
 
   const files = panel.files;
   const replace = (file: AnnexFile) => setPanel((current) => current && { ...current, files: current.files.map((entry) => entry.document_id === file.document_id ? file : entry) });
-  const pending = files.filter((file) => !file.main && !live(file).length);
+  const pending = files.filter((file) => !file.main && !live(file).length && !file.complements);
   const proposals = files.flatMap((file) => file.relations.filter((relation) => relation.state === 'propuesta'));
   const sure = proposals.filter((relation) => relation.confidence === 'alta' && relation.relation_type !== 'NO_DETERMINADA');
   const confirmed = files.filter((file) => file.relations.some((relation) => relation.state === 'confirmada')).length;
@@ -193,6 +193,9 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
               const body = new FormData(); body.append('file', upload);
               return api(`${path}/${file.occurrence_id}/replace`, { method: 'POST', body });
             }, (result) => `Se reemplazó el archivo: ${result.paper_code} ahora es «${upload.name}».`)}
+            complement={(target) => fileAction(() => api(`${path}/${file.occurrence_id}/complements`, json('PUT', { target_id: target })),
+              () => target ? `${file.paper_code} queda como ampliación de ${files.find((entry) => entry.occurrence_id === target)?.paper_code}.`
+                : `Se quitó el vínculo de ${file.paper_code}.`)}
             retire={() => confirm(`¿Retirar ${file.paper_code} «${file.name}»? Su código quedará libre para el siguiente archivo.`)
               && fileAction(() => api(`${path}/${file.occurrence_id}/retire`, { method: 'POST' }), (result) => `Se retiró ${result.paper_code}.`)}
             open={() => openInNewTab(fetchFile, base, file.document_id).catch((reason: Error) => setError(reason.message))}
@@ -211,15 +214,17 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
 
 type Points = Map<string, { id: string; numeral: string; summary: string; text: string; code: string }>;
 
-function FileRow({ file, panel, points, canRelate, canEdit, replace, retire, open, review, add }: {
+function FileRow({ file, panel, points, canRelate, canEdit, replace, retire, complement, open, review, add }: {
   file: AnnexFile; panel: AnnexPanel; points: Points; canRelate: boolean; canEdit: boolean; open: () => void;
-  replace: (upload: File) => void; retire: () => void;
+  replace: (upload: File) => void; retire: () => void; complement: (target: string | null) => void;
   review: (relations: AnnexRelation[], state: AnnexRelation['state']) => void;
   add: (body: { request_id: string; item_id: string | null; relation_type: AnnexRelationType; justification: string }) => Promise<void>;
 }) {
   const [adding, setAdding] = useState(false);
   const [choice, setChoice] = useState('');
   const [kind, setKind] = useState<AnnexRelationType>('DIRECTA');
+  const [linking, setLinking] = useState(false);
+  const others = panel.files.filter((entry) => entry.occurrence_id !== file.occurrence_id && entry.paper_code);
   return <div className={`annex-row${file.main ? ' main' : ''}`}>
     <span className="mono annex-code">{file.paper_code || '—'}</span>
     <div className="annex-body">
@@ -232,7 +237,13 @@ function FileRow({ file, panel, points, canRelate, canEdit, replace, retire, ope
           <button className="link-button small-link danger-text" onClick={retire} title="Retirar el archivo (libera su código)"><Trash2 size={12} /> Retirar</button>
         </span>}</span>
       {file.description && <span className="annex-description">{file.description}</span>}
-      <div className="annex-chips">{file.relations.map((relation) => {
+      <div className="annex-chips">
+        {file.complements && <span className="annex-chip extends" title="Este anexo amplía o detalla ese archivo del mismo documento">
+          <CornerDownRight size={12} />Amplía <strong>{file.complements.paper_code}</strong>
+          {others.find((entry) => entry.occurrence_id === file.complements?.occurrence_id)?.main && <em>· documento principal</em>}
+          {canEdit && <button aria-label="Quitar vínculo" title="Quitar vínculo" onClick={() => complement(null)}><X size={13} /></button>}
+        </span>}
+        {file.relations.map((relation) => {
         const point = relation.item_id ? points.get(relation.item_id) : undefined;
         const type = relation.relation_type ? RELATION_TYPES[relation.relation_type] : undefined;
         return <span key={relation.id} className={`annex-chip ${relation.state} ${relation.relation_type === 'NO_DETERMINADA' ? 'undetermined' : ''}`}
@@ -247,7 +258,18 @@ function FileRow({ file, panel, points, canRelate, canEdit, replace, retire, ope
         </span>;
       })}
         {canRelate && !adding && <button className="link-button small-link" onClick={() => setAdding(true)}><Plus size={13} /> Punto</button>}
+        {canEdit && !file.main && !linking && <button className="link-button small-link" title="Este anexo amplía o detalla otro archivo del mismo documento"
+          onClick={() => setLinking(true)}><Link2 size={13} /> Relacionar con archivo</button>}
       </div>
+      {linking && <div className="annex-add">
+        <select defaultValue={file.complements?.occurrence_id || ''} aria-label="Archivo que amplía" onChange={(event) => {
+          if (event.target.value) { complement(event.target.value); setLinking(false); } }}>
+          <option value="">— Amplía o detalla a… —</option>
+          {others.map((entry) => <option key={entry.occurrence_id} value={entry.occurrence_id}>
+            {entry.paper_code} · {entry.main ? 'Documento principal · ' : ''}{entry.name}</option>)}
+        </select>
+        <button className="button secondary compact" onClick={() => setLinking(false)}>Cancelar</button>
+      </div>}
       {adding && <div className="annex-add">
         <select value={choice} onChange={(event) => setChoice(event.target.value)} aria-label="Punto">
           <option value="">— Elija el punto —</option>

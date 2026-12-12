@@ -83,6 +83,11 @@ class RelationInput(s.Input):
     justification: str = Field(default="", max_length=3000)
 
 
+class ComplementInput(s.Input):
+    """Archivo del mismo documento que el anexo amplía o detalla; None lo quita."""
+    target_id: UUID | None = None
+
+
 class ReviewInput(s.Input):
     ids: list[UUID] = Field(min_length=1, max_length=2000)
     state: Literal["confirmada", "rechazada", "propuesta"]
@@ -122,12 +127,14 @@ def letter_files(ctx, letter):
     return list(ctx.db.scalars(query))
 
 
-def file_view(ctx, occurrence, relations):
+def file_view(ctx, occurrence, relations, codes=None):
     document = ctx.get(m.Document, occurrence.document_id)
     return {"occurrence_id": occurrence.id, "document_id": document.id, "paper_code": occurrence.paper_code,
             "path": occurrence.path or document.name, "name": document.name, "size": document.size, "mime": document.mime,
             "status": document.status, "main": occurrence.seq == papers.MAIN,
-            "description": document.description, "relations": relations.get(document.id, [])}
+            "description": document.description, "relations": relations.get(document.id, []),
+            "complements": ({"occurrence_id": occurrence.complements_id, "paper_code": (codes or {}).get(occurrence.complements_id)}
+                            if occurrence.complements_id else None)}
 
 
 def panel(ctx, letter):
@@ -140,7 +147,8 @@ def panel(ctx, letter):
                                             m.Evidence.document_id.in_([file.document_id for file in files]))
         for evidence in ctx.db.scalars(query.order_by(m.Evidence.created)):
             relations.setdefault(evidence.document_id, []).append(row(evidence))
-    views = [file_view(ctx, occurrence, relations) for occurrence in files]
+    codes = {occurrence.id: occurrence.paper_code for occurrence in files}
+    views = [file_view(ctx, occurrence, relations, codes) for occurrence in files]
     pending = [view for view in views if not view["main"] and not view["relations"]]
     return {"letter": {key: getattr(letter, key) for key in ("id", "paper_code", "kind", "number", "subject", "annulled")},
             "requests": requests, "files": views, "ai": ai_available(),
@@ -446,6 +454,15 @@ def release(ctx, letter, occurrence, verb):
     return code
 
 
+def redirect_complements(ctx, letter, old_id, new_id):
+    """Los anexos que ampliaban un archivo retirado pasan al que lo reemplaza (o quedan sin vínculo)."""
+    for other in letter_files(ctx, letter):
+        if other.complements_id == old_id:
+            other.complements_id = new_id
+    old = ctx.get(m.Occurrence, old_id)
+    old.complements_id = None
+
+
 @audits.post("/correspondence/{letter_id}/annexes/{occurrence_id}/replace", status_code=201)
 def replace_file(letter_id: str, occurrence_id: str, ctx: Access, file: Annotated[UploadFile, File()]):
     """Cambia un archivo equivocado por el correcto: conserva su código y su ruta de carpetas."""
@@ -461,8 +478,11 @@ def replace_file(letter_id: str, occurrence_id: str, ctx: Access, file: Annotate
     folders = old.path.rsplit("/", 1)[0] + "/" if "/" in (old.path or "") else ""
     code = release(ctx, letter, old, "reemplazar")
     occurrence, job = new_occurrence(ctx, letter, document, folders + document.name, old.receipt_id)
+    occurrence.complements_id = old.complements_id
+    redirect_complements(ctx, letter, old.id, occurrence.id)
     log(ctx, "anexo_reemplazado", occurrence.id, code=occurrence.paper_code, antes=old.path, ahora=occurrence.path)
-    result = {"status": "reemplazado", "paper_code": occurrence.paper_code, "before": code, "path": occurrence.path}
+    result = {"status": "reemplazado", "occurrence_id": occurrence.id, "paper_code": occurrence.paper_code, "before": code,
+              "path": occurrence.path}
     ctx.db.commit()
     dispatch(ctx.audit_id, [job.id])
     return result
@@ -475,5 +495,31 @@ def retire_file(letter_id: str, occurrence_id: str, ctx: Access):
     if occurrence.seq == papers.MAIN:
         raise HTTPException(422, "El documento principal no se retira: si se registró por error, anule el registro.")
     code = release(ctx, letter, occurrence, "retirar")
+    redirect_complements(ctx, letter, occurrence.id, None)
     log(ctx, "archivo_retirado", occurrence.id, code=code)
     return {"status": "retirado", "paper_code": code}
+
+
+@audits.put("/correspondence/{letter_id}/annexes/{occurrence_id}/complements")
+def set_complements(letter_id: str, occurrence_id: str, data: ComplementInput, ctx: Access):
+    """Indica que el anexo amplía o detalla otro archivo del mismo documento (por defecto, el principal)."""
+    letter = editable_letter(ctx, letter_id)
+    occurrence = active_file(ctx, letter, occurrence_id)
+    if occurrence.seq == papers.MAIN:
+        raise HTTPException(422, "El documento principal no amplía a otro archivo: los anexos lo amplían a él.")
+    target = None
+    if data.target_id:
+        target = active_file(ctx, letter, str(data.target_id))
+        if target.id == occurrence.id:
+            raise HTTPException(422, "Un archivo no puede ampliarse a sí mismo.")
+        step, seen = target, set()
+        while step is not None and step.id not in seen:  # evita ciclos: A amplía B y B amplía A
+            if step.id == occurrence.id:
+                raise HTTPException(422, f"{target.paper_code} ya amplía a {occurrence.paper_code}: no pueden ampliarse mutuamente.")
+            seen.add(step.id)
+            step = ctx.get(m.Occurrence, step.complements_id) if step.complements_id else None
+    before = occurrence.complements_id
+    occurrence.complements_id = target.id if target else None
+    log(ctx, "anexo_amplia_archivo", occurrence.id, code=occurrence.paper_code,
+        antes=before, ahora=target.paper_code if target else None)
+    return {"occurrence_id": occurrence.id, "complements": target.paper_code if target else None}
