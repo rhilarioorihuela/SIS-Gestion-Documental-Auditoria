@@ -78,6 +78,14 @@
 | Supervisor con facultades de jefe | Prueba de flujo actualizada: el supervisor configura el calendario y edita feriados. Captura en Edge con el botón "Nuevo oficio emitido" visible. |
 | Tesseract | **No instalado aún**: la red bloquea GitHub para descargas automáticas. Sin él, los escaneados siguen el camino anterior (PDF a la IA). |
 
+## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: cadena del pedido
+
+| Comprobación | Resultado |
+| --- | --- |
+| Migración `0015` | Aplicada en `sigeda_test` y en la base de trabajo (respaldo previo `pg_dump -Fc` y copia de archivos en `respaldos/antes-0015-*`). |
+| Suite completa (:8001, `sigeda_test`, sin clave de IA) | **31 aprobadas**. Nuevas: `test_reiteration_pairing_proposal` (punto mencionado, literal, mismo numeral, indicación de la IA) y `test_reiteration_chain` (propuesta sin guardar, 422 con punto de otro oficio, emparejamiento, motivo obligatorio al corregir, historial, respuesta al reiterativo en la cadena, plazo que rige, supervisión parcial en el original, 409 al quitar un punto reiterado). |
+| Frontend | `npm run build` sin errores; capturas en Edge con datos sintéticos de `sigeda_test` (cadena en el original y en el reiterativo, «Emparejar puntos»), sin errores de página. El usuario probó el registro de un reiterativo en su base. |
+
 ## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: corregir y quitar relaciones
 
 | Comprobación | Resultado |

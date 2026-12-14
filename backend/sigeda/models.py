@@ -294,6 +294,8 @@ class Item(Scoped, Base):
     revisions: Mapped[list] = mapped_column(JSONB, default=list)
     description: Mapped[str | None] = mapped_column(Text)
     legacy_status: Mapped[str | None] = mapped_column(String(40))
+    # Punto de un reiterativo: el punto del oficio reiterado que repite (migración 0015).
+    reiterates_item_id: Mapped[str | None] = mapped_column(String(36))
 
 
 class ItemRequirement(Scoped, Base):

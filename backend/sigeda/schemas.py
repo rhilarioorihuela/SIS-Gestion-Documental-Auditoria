@@ -128,6 +128,8 @@ class OutgoingPoint(Input):
     numeral: Annotated[Code, Field(max_length=40)]
     text: Long
     summary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=50)] = ""
+    reiterates: str | None = None             # numeral que indicó la IA (solo referencia)
+    reiterates_item_id: UUID | None = None    # punto del oficio reiterado que repite, confirmado por el auditor
 
 
 class RelatedLink(Input):

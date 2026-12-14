@@ -1,6 +1,7 @@
-import { ArrowLeft, CalendarClock, Eye, FileUp, FolderTree, ListPlus, PencilLine } from 'lucide-react';
+import { ArrowLeft, CalendarClock, Eye, FileUp, FolderTree, Link2, ListPlus, PencilLine } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { AnnexDialog } from './annexes';
+import { ChainSection, PairingDialog } from './chain';
 import type {
   DocumentDetail, HistoryEntry, Item, Letter, LetterFile, LetterSheet, LetterType, ProposedRelated, RequestRecord,
 } from './api';
@@ -27,7 +28,8 @@ export function LetterSheetPage(props: PageContext & { direction: Direction }) {
   </Remote>;
 }
 
-type Dialog = { kind: 'correct' } | { kind: 'extension' } | { kind: 'attach' } | { kind: 'item'; item?: Item } | { kind: 'remove'; item: Item };
+type Dialog = { kind: 'correct' } | { kind: 'extension' } | { kind: 'attach' } | { kind: 'item'; item?: Item } | { kind: 'remove'; item: Item }
+  | { kind: 'pair'; letterId: string };
 
 function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; direction: Direction }) {
   const { api, base, sheet, refresh, direction, fetchFile } = props;
@@ -37,7 +39,8 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
   const [annexes, setAnnexes] = useState(false);
   const close = useCallback(() => setDialog(undefined), []);
   const closeViewer = useCallback(() => setViewing(undefined), []);
-  const saved = (message = '') => { close(); setNotice(message); refresh(); };
+  const [chainVersion, setChainVersion] = useState(0);
+  const saved = (message = '') => { close(); setNotice(message); refresh(); setChainVersion((value) => value + 1); };
   const editable = canWrite(props.audit) && !sheet.annulled;
   const emitted = direction === 'emitida';
   const main = sheet.files.find((file) => file.main);
@@ -46,6 +49,7 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
   const extending = emitted && sheet.letter_type === 'ampliacion';
   // Las respuestas de la entidad se muestran junto al plazo; el resto de vínculos, en los datos del documento.
   const responses = sheet.related_by.filter((entry) => entry.relation === 'responde');
+  const reiterates = emitted && sheet.related.some((entry) => entry.relation === 'reitera');
   const citedBy = request ? sheet.related_by.filter((entry) => entry.relation !== 'responde') : sheet.related_by;
   const extensionCard = <ExtensionCard sheet={sheet} editable={editable} open={() => setDialog({ kind: 'extension' })} />;
   return <>
@@ -96,7 +100,11 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
     {extending && request && extensionCard}
     {request && <section className="card"><header className="card-header"><div><h2>Puntos solicitados ({request.items?.length || 0})</h2>
       <p>Resumen y texto literal de cada numeral del oficio</p></div>
-      {editable && <button className="button secondary compact" onClick={() => setDialog({ kind: 'item' })}><ListPlus size={15} />Agregar numeral</button>}</header>
+      <div className="actions">
+        {editable && reiterates && <button className="button secondary compact" title="Qué punto del oficio reiterado repite cada punto"
+          onClick={() => setDialog({ kind: 'pair', letterId: sheet.id })}><Link2 size={15} />Emparejar puntos</button>}
+        {editable && <button className="button secondary compact" onClick={() => setDialog({ kind: 'item' })}><ListPlus size={15} />Agregar numeral</button>}
+      </div></header>
       <Table headings={['N.°', 'Resumen', 'Texto completo', ...(editable ? ['Acciones'] : [])]} rows={(request.items || []).map((item) => [
         <strong>{item.parent_id ? '↳ ' : ''}{item.numeral}</strong>, item.description || '—', <span className="pre-line">{item.text}</span>,
         ...(editable ? [<div className="actions">
@@ -104,6 +112,9 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
           <button className="link-button danger-text" onClick={() => setDialog({ kind: 'remove', item })}>Quitar</button></div>] : []),
       ])} pageSize={50} empty="Sin numerales registrados" />
     </section>}
+
+    {emitted && <ChainSection api={api} base={base} letterId={sheet.id} editable={editable} version={chainVersion}
+      pair={(letterId) => setDialog({ kind: 'pair', letterId })} />}
 
     <section className="card"><header className="card-header"><div><h2>Archivos</h2>
       <p>{emitted ? 'El principal lleva el código del documento; los cargos y anexos, .1, .2…'
@@ -134,6 +145,7 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
       edit={dialog.item} close={close} onSaved={() => saved(dialog.item ? 'Se corrigió el numeral.' : 'Se agregó el numeral.')} />}
     {dialog?.kind === 'remove' && <RemoveItemDialog api={api} base={base} item={dialog.item} close={close}
       onSaved={() => saved(`Se quitó el numeral ${dialog.item.numeral}.`)} />}
+    {dialog?.kind === 'pair' && <PairingDialog api={api} base={base} letterId={dialog.letterId} close={close} onSaved={saved} />}
     {viewing && <DocumentViewer fetchFile={fetchFile} base={base} file={viewing} close={closeViewer} />}
   </>;
 }
@@ -273,6 +285,7 @@ const ACTIONS: Record<string, string> = {
   numeral_editado: 'Numeral corregido', numeral_retirado: 'Numeral quitado', cargo_registrado: 'Cargo de notificación',
   comunicacion_anulada: 'Anulación', ampliacion_registrada: 'Registro de la ampliación', ampliacion_corregida: 'Corrección de la ampliación',
   plazo_ampliado: 'Plazo ampliado', antecedente_retirado: 'Antecedente retirado por anulación',
+  puntos_emparejados: 'Emparejamiento de puntos con el oficio reiterado',
 };
 const FIELDS: Record<string, string> = {
   kind: 'Tipo de documento', number: 'Número', issued: 'Fecha', entity: 'Entidad', recipient_name: 'Nombre de quien recibe',
@@ -303,7 +316,9 @@ function History({ entries, emitted }: { entries: HistoryEntry[]; emitted: boole
       {entry.action === 'ampliacion_registrada' && entry.details.targets && <p>Oficios ampliados: {entry.details.targets.join(', ')}
         {entry.details.days ? ` · ${entry.details.days} días hábiles` : ''}</p>}
       {entry.details.reason && <p>Motivo: {entry.details.reason}</p>}
-      {entry.details.changes && <ul>{Object.entries(entry.details.changes).map(([field, change]) => <li key={field}>
+      {Array.isArray(entry.details.changes) ? <ul>{entry.details.changes.map((change) => <li key={change.punto}>
+        Punto {change.punto}: {change.antes ? <><s>{change.antes}</s> → </> : ''}<strong>{change.ahora || 'sin emparejar'}</strong></li>)}</ul>
+        : entry.details.changes && <ul>{Object.entries(entry.details.changes).map(([field, change]) => <li key={field}>
         {FIELDS[field] || field}: <s>{shown(field, change.antes)}</s> → <strong>{shown(field, change.ahora)}</strong></li>)}</ul>}
     </li>)}</ol> : <p className="muted">Sin movimientos registrados.</p>}</div>
   </section>;

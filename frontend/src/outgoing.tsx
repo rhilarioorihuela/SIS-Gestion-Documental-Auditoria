@@ -2,8 +2,9 @@ import { ExternalLink, FileText, Loader2, RefreshCw, Sparkles, Trash2, Upload } 
 
 export const modelLabel = (model: string) => model.includes('opus') ? 'Claude Opus (modelo avanzado)'
   : model.includes('haiku') ? 'Claude Haiku (modelo económico)' : model.includes('sonnet') ? 'Claude Sonnet' : model;
-import { useState } from 'react';
-import type { Client, FileFetcher, Letter, LetterDraft, LetterType, OutgoingPoint, OutgoingProposal, ProposedRelated } from './api';
+import { useEffect, useState } from 'react';
+import type { ChainPointRef, Client, FileFetcher, Letter, LetterDraft, LetterType, OutgoingPoint, OutgoingProposal, ProposedRelated } from './api';
+import { ReiteratesSelect } from './chain';
 import { json } from './api';
 import { CHANNELS, Field, Message, Modal, Remote, displayDate } from './ui';
 import { ExtensionFields, RelatedEditor, extensionPayload } from './related';
@@ -95,6 +96,25 @@ function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, c
     requested_days: String(proposal.extension?.requested_days || ''), effective: '',
   }));
   const extending = form.letter_type === 'ampliacion';
+  // Reiterativo: cada punto se empareja con el punto del oficio reiterado que repite (propuesto; el auditor lo confirma).
+  const reiterated = related.filter((row) => row.kind === 'reitera' && row.letter_id).map((row) => row.letter_id as string);
+  const reiteratedKey = reiterated.join(',');
+  const [candidates, setCandidates] = useState<ChainPointRef[]>([]);
+  const [chosen, setChosen] = useState<Record<number, boolean>>({});  // puntos que el auditor ya eligió a mano
+  useEffect(() => {
+    if (!reiteratedKey || !form.requests_info) { setCandidates([]); return; }
+    let live = true;
+    api<{ candidates: ChainPointRef[]; proposals: (string | null)[] }>(`${base}/pairing-proposal`, json('POST', {
+      letter_ids: reiteratedKey.split(','), points: points.map((point) => ({ numeral: point.numeral, text: point.text, reiterates: point.reiterates || null })),
+    })).then((result) => {
+      if (!live) return;
+      setCandidates(result.candidates);
+      const valid = new Set(result.candidates.map((entry) => entry.id));
+      setPoints((current) => current.map((point, index) => chosen[index] && (!point.reiterates_item_id || valid.has(point.reiterates_item_id))
+        ? point : { ...point, reiterates_item_id: result.proposals[index] ?? null }));
+    }).catch(() => live && setCandidates([]));
+    return () => { live = false; };
+  }, [reiteratedKey, form.requests_info, points.length]);  // eslint-disable-line react-hooks/exhaustive-deps
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
@@ -137,7 +157,8 @@ function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, c
           related: links, extension: extending ? grant.payload : null,
           requests_info: form.requests_info, business_days: Number(form.business_days) || 5, notified: form.notified || null,
           channel: form.notified ? form.channel : '',
-          points: form.requests_info ? points.map((point) => ({ ...point, summary: point.summary || summaryOf(point.text) })) : [],
+          points: form.requests_info ? points.map((point) => ({ ...point, summary: point.summary || summaryOf(point.text),
+            reiterates_item_id: candidates.length ? point.reiterates_item_id || null : null })) : [],
         }));
       onDone(`Se registró ${result.letter.paper_code} con su archivo ${result.file_code}${result.request_id ? ` y ${points.length} puntos solicitados` : ''}.`);
     } catch (reason) { setError((reason as Error).message); } finally { setSaving(false); }
@@ -204,12 +225,17 @@ function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, c
             {CHANNELS.map((channel) => <option key={channel}>{channel}</option>)}</select></Field>
         </div>
         <p className="muted">El plazo se cuenta desde el día siguiente de la notificación, solo en días hábiles. Puede registrar la notificación después.</p>
+        {candidates.length > 0 && <Message kind="info" value="Este oficio reitera otro: en cada punto revise «Reitera el punto». La propuesta sale de lo que lee la IA («En el punto 22…») o del mismo numeral; un reiterativo solo repite puntos del original." />}
         <div className="points">{points.map((point, index) => <div className="point-row" key={index}>
           <Field label="N.°"><input value={point.numeral} maxLength={40} onChange={(event) => setPoint(index, { numeral: event.target.value })} /></Field>
           <Field label={`Resumen (${(point.summary || summaryOf(point.text)).length}/${SUMMARY})`}><input value={point.summary} maxLength={SUMMARY}
             placeholder={summaryOf(point.text) || 'Resumen en una línea'} onChange={(event) => setPoint(index, { summary: event.target.value })} /></Field>
           <div className="point-text"><Field label="Texto completo del punto"><textarea rows={Math.min(6, Math.max(2, Math.ceil(point.text.length / 120)))}
             value={point.text} onChange={(event) => setPoint(index, { text: event.target.value })} /></Field></div>
+          {candidates.length > 0 && <div className="point-text"><Field label="Reitera el punto">
+            <ReiteratesSelect value={point.reiterates_item_id} candidates={candidates} proposed={!chosen[index]}
+              onChange={(value) => { setChosen((current) => ({ ...current, [index]: true })); setPoint(index, { reiterates_item_id: value }); }} />
+          </Field></div>}
         </div>)}</div>
       </>}
 

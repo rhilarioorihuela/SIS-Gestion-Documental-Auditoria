@@ -30,7 +30,7 @@ export interface Letter {
   annulled_reason?: string | null; files?: LetterFile[]; links?: { kind: string; target_id: string }[];
 }
 export type LetterType = 'requerimiento' | 'ampliacion' | 'comunicacion';
-export interface OutgoingPoint { numeral: string; text: string; summary: string }
+export interface OutgoingPoint { numeral: string; text: string; summary: string; reiterates?: string | null; reiterates_item_id?: string | null }
 export interface OutgoingProposal {
   kind: string; number: string | null; issued: string | null; subject: string; entity: string | null; recipient_name?: string | null; recipient_role?: string | null; letter_type: LetterType;
   related?: ProposedRelated[]; extension?: ExtensionProposal | null; reference?: string | null;
@@ -89,7 +89,7 @@ export interface LetterSummary {
 export interface HistoryEntry {
   id: string; action: string; created: string; actor: string;
   details: {
-    reason?: string; numeral?: string; text?: string; changes?: Record<string, { antes: unknown; ahora: unknown }>;
+    reason?: string; numeral?: string; text?: string; changes?: Record<string, { antes: unknown; ahora: unknown }> | { punto: string; antes: string | null; ahora: string | null }[];
     by?: string; decision?: string; days?: number | null; granted_due?: string | null; targets?: string[];
   };
 }
@@ -122,7 +122,7 @@ export interface RequestRecord {
 }
 export interface Item {
   id: string; request_id: string; parent_id: string | null; numeral: string; text: string; requirements: string[];
-  description?: string | null; legacy_status?: string | null;
+  description?: string | null; legacy_status?: string | null; reiterates_item_id?: string | null;
 }
 export interface Assessment {
   id: string; coverage: string; missing: string; limitations: string; stale: boolean; number: number; origin: string;
@@ -245,4 +245,27 @@ export function downloader(fetchFile: FileFetcher): Downloader {
 
 export function json(method: string, value: unknown): RequestInit {
   return { method, body: JSON.stringify(value) };
+}
+
+/** Cadena de un pedido: oficio original y reiterativos, por punto. */
+export interface ChainPointRef { id: string; letter_id: string; paper_code: string | null; number: string | null; numeral: string; summary: string; text: string }
+export interface ChainReceived {
+  item_id: string; file_code: string | null; letter_code: string | null; letter_id: string; name: string;
+  relation_type: AnnexRelationType | null; state: 'propuesta' | 'confirmada'; document_id: string;
+}
+export interface ChainPoint extends ChainPointRef {
+  requested_in: { letter_id: string; paper_code: string | null; numeral: string; item_id: string; text: string | null }[];
+  received: ChainReceived[]; counts: Record<'DIRECTA' | 'PARCIAL' | 'COMPLEMENTARIA' | 'REFERENCIAL', number>;
+  status: 'sin_documentos' | 'propuestas_sin_confirmar' | 'con_documentos';
+  due: string | null; deadline: string; due_letter: string | null;
+}
+export interface Chain {
+  letters: { id: string; paper_code: string | null; number: string | null; issued: string | null; root: boolean; due: string | null; deadline: string; points: number }[];
+  points: ChainPoint[]; unpaired: ChainPointRef[];
+}
+export interface Pairing {
+  letter: { id: string; paper_code: string | null; number: string | null };
+  reiterated: { id: string; paper_code: string | null; number: string | null }[];
+  points: (ChainPointRef & { reiterates_item_id: string | null; proposed_item_id: string | null })[];
+  candidates: ChainPointRef[];
 }

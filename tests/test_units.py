@@ -271,3 +271,16 @@ def test_reading_parts_split(tmp_path, monkeypatch):
             assert f"página {part['first']}" in piece[0].get_text()
     assert hashlib.sha256(source.read_bytes()).hexdigest() == before
     assert partes.part_name("C2.3.5 - Informe.pdf", data["parts"][0], 3).startswith("C2.3.5 - Informe_parte-1-de-3_pags-1-")
+
+
+def test_reiteration_pairing_proposal():
+    """Emparejamiento propuesto de un reiterativo: lo que dice la IA, lo que menciona el texto o el mismo numeral."""
+    from sigeda.cadena import propose
+
+    original = [{"id": f"p{n}", "numeral": str(n)} for n in range(1, 25)] + [{"id": "pb", "numeral": "b)"}]
+    assert propose("1", "En el punto 22 no se consideró la información de 2024.", original) == "p22"
+    assert propose("1", "Se reitera el numeral N.° 3 del oficio de la referencia.", original) == "p3"
+    assert propose("2", "Remitir lo pedido en el literal b) completo.", original) == "pb"
+    assert propose("4", "Remitir el POI 2026 aprobado.", original) == "p4"            # misma numeración
+    assert propose("1", "Remitir el POI.", original, hint="7") == "p7"                 # numeral indicado por la IA
+    assert propose("99", "Remitir el POI.", original) is None

@@ -23,7 +23,7 @@ from fastapi import File, HTTPException, UploadFile
 from sqlalchemy import select
 
 from .extraction import ocr_page, scanned_page, with_stamps
-from . import models as m, papers, schemas as s
+from . import cadena, models as m, papers, schemas as s
 from .letters import RELATION_LABELS, checked_related, extension_requests, grant_extension, replace_related
 from .config import setting
 from .storage import LocalStorage, register_document
@@ -78,7 +78,10 @@ hábiles concedidos (null si se deniega). "dias_solicitados": días que pidió l
 - puntos: cada punto, numeral o literal de información solicitada, en el orden del documento. En "numeral" va el \
 identificador tal como aparece ("1", "2", "a", "3.1"); si los pedidos no están numerados, numéralos 1, 2, 3. En \
 "texto" va la transcripción literal y completa del punto. En "resumen" va una sola línea de máximo 50 caracteres \
-con lo que se pide; si el texto tiene 50 caracteres o menos, el resumen es el mismo texto.
+con lo que se pide; si el texto tiene 50 caracteres o menos, el resumen es el mismo texto. En "reitera_punto", solo si \
+el documento reitera un oficio anterior: el numeral del punto del oficio reiterado que este punto repite. Si el texto lo \
+dice («En el punto 22 no se consideró…», «se reitera el numeral 3») usa ese numeral aunque este punto tenga otro número; \
+si no lo dice y conserva la numeración, usa su mismo numeral. Si no reitera, null.
 - referencias: todo lo citado en "Referencia", tal como figura (oficios, cartas, leyes, directivas).
 - observaciones: advertencias breves para el auditor (partes ilegibles, dudas sobre el tipo, etc.); cadena vacía si no hay.
 
@@ -115,8 +118,9 @@ SCHEMA = {
         "solicita_informacion": {"type": "boolean"},
         "plazo_dias_habiles": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
         "puntos": {"type": "array", "items": {
-            "type": "object", "additionalProperties": False, "required": ["numeral", "texto", "resumen"],
-            "properties": {"numeral": {"type": "string"}, "texto": {"type": "string"}, "resumen": {"type": "string"}}}},
+            "type": "object", "additionalProperties": False, "required": ["numeral", "texto", "resumen", "reitera_punto"],
+            "properties": {"numeral": {"type": "string"}, "texto": {"type": "string"}, "resumen": {"type": "string"},
+                           "reitera_punto": NULLABLE_STRING}}},
         "referencias": {"type": "array", "items": {"type": "string"}},
         "observaciones": {"type": "string"},
     },
@@ -361,7 +365,8 @@ def normalize(data, letters):
         while numeral in seen:
             numeral = f"{numeral}.{index}"
         seen.add(numeral)
-        points.append({"numeral": numeral, "text": text[:12000], "summary": summary_of(text, entry.get("resumen"))})
+        points.append({"numeral": numeral, "text": text[:12000], "summary": summary_of(text, entry.get("resumen")),
+                       "reiterates": clip(entry.get("reitera_punto"), 40)})
     notes = [data.get("observaciones") or ""]
     if len(points) > MAX_POINTS:
         notes.append(f"El documento tiene {len(points)} puntos; se registran los primeros {MAX_POINTS}.")
@@ -534,8 +539,13 @@ def accept(draft_id: str, data: s.OutgoingAccept, ctx: Access):
     request = None
     if data.requests_info:
         request = ctx.add(m.Request, letter_id=letter.id, business_days=data.business_days)
+        allowed = {entry["id"] for entry in cadena.candidate_items(ctx, letter.id)}
         for position, point in enumerate(data.points, 1):
-            ctx.add(m.Item, request_id=request.id, numeral=point.numeral, text=point.text,
+            target = str(point.reiterates_item_id) if point.reiterates_item_id else None
+            if target and target not in allowed:
+                raise HTTPException(422, f"El punto {point.numeral} se emparejó con un punto de un oficio que este documento "
+                                         "no reitera. Revise «Documentos relacionados».")
+            ctx.add(m.Item, request_id=request.id, numeral=point.numeral, text=point.text, reiterates_item_id=target,
                     description=point.summary or summary_of(point.text), position=position, revisions=[])
         if data.notified:
             ctx.add(m.Notification, request_id=request.id, effective=data.notified,

@@ -848,6 +848,87 @@ def test_annex_points(context):
     user.call("POST", f"{relations}/relations/clear", 409)  # anulado: ya no admite cambios
 
 
+def test_reiteration_chain(context):
+    """Oficio original y reiterativo: emparejamiento de puntos, corrección con motivo y estado por punto en la cadena."""
+    user, _, base, _ = context
+
+    def emitted(points, related=(), number=None):
+        draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+            "file": ("oficio.pdf", synthetic_pdf(f"oficio {uuid4().hex}"), "application/pdf")})
+        return user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+            "entity": "Entidad ficticia", "subject": "Pedido", "number": number or f"{uuid4().hex[:8]}-2026",
+            "issued": "2026-11-02", "letter_type": "requerimiento", "requests_info": True, "business_days": 5,
+            "related": list(related), "points": points})
+
+    original = emitted([{"numeral": str(n), "text": f"Remitir el documento {n}."} for n in (1, 2, 3)])
+    items = {item["numeral"]: item["id"] for item in user.call("GET", f"{base}/requests/{original['request_id']}")["items"]}
+    other = emitted([{"numeral": "1", "text": "Otro pedido."}])
+    foreign = user.call("GET", f"{base}/requests/{other['request_id']}")["items"][0]["id"]
+    reitera = [{"letter_id": original["letter"]["id"], "kind": "reitera"}]
+    points = [{"numeral": "1", "text": "En el punto 3 no se consideró el año 2025."},
+              {"numeral": "2", "text": "Se reitera el numeral 2 del oficio de la referencia."}]
+
+    # La revisión del oficio nuevo propone el emparejamiento sin guardarlo
+    proposal = user.call("POST", f"{base}/pairing-proposal", json={
+        "letter_ids": [original["letter"]["id"]], "points": [{**point, "reiterates": None} for point in points]})
+    assert proposal["proposals"] == [items["3"], items["2"]] and len(proposal["candidates"]) == 3
+    # Solo se empareja con puntos de un oficio que reitera
+    draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("mal.pdf", synthetic_pdf(f"oficio {uuid4().hex}"), "application/pdf")})
+    user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 422, json={
+        "entity": "Entidad ficticia", "subject": "Reitera", "number": f"{uuid4().hex[:8]}-2026", "issued": "2026-11-12",
+        "letter_type": "requerimiento", "requests_info": True, "business_days": 3, "related": reitera,
+        "points": [{**points[0], "reiterates_item_id": foreign}]})
+    reiteration = emitted([{**points[0], "reiterates_item_id": items["3"]}, points[1]], related=reitera)
+    letter_id = reiteration["letter"]["id"]
+
+    pairing = user.call("GET", f"{base}/correspondence/{letter_id}/pairing")
+    by_numeral = {entry["numeral"]: entry for entry in pairing["points"]}
+    assert by_numeral["1"]["reiterates_item_id"] == items["3"] and by_numeral["1"]["proposed_item_id"] is None
+    assert by_numeral["2"]["reiterates_item_id"] is None and by_numeral["2"]["proposed_item_id"] == items["2"]
+    chain = user.call("GET", f"{base}/correspondence/{original['letter']['id']}/chain")
+    assert [entry["numeral"] for entry in chain["unpaired"]] == ["2"]
+
+    # Primer emparejamiento sin motivo; cambiar uno ya guardado exige motivo
+    user.call("PUT", f"{base}/correspondence/{letter_id}/pairing", json={
+        "pairs": [{"item_id": by_numeral["2"]["id"], "reiterates_item_id": items["2"]}]})
+    user.call("PUT", f"{base}/correspondence/{letter_id}/pairing", 422, json={
+        "pairs": [{"item_id": by_numeral["1"]["id"], "reiterates_item_id": items["1"]}]})
+    user.call("PUT", f"{base}/correspondence/{letter_id}/pairing", 422, json={
+        "pairs": [{"item_id": by_numeral["2"]["id"], "reiterates_item_id": foreign}], "reason": "Error de lectura"})
+    saved = user.call("PUT", f"{base}/correspondence/{letter_id}/pairing", json={
+        "pairs": [{"item_id": by_numeral["1"]["id"], "reiterates_item_id": items["1"]}], "reason": "Era el punto 1"})
+    assert {entry["numeral"]: entry["reiterates_item_id"] for entry in saved["points"]} == {"1": items["1"], "2": items["2"]}
+    sheet = user.call("GET", f"{base}/correspondence/{letter_id}")
+    assert "puntos_emparejados" in {entry["action"] for entry in sheet["history"]}
+
+    # La entidad responde al reiterativo: su anexo cuenta para el punto 2 del original
+    draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("respuesta.pdf", synthetic_pdf(f"respuesta {uuid4().hex}"), "application/pdf")})
+    annex = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201,
+                      files={"file": ("doc2.txt", uuid4().bytes, "text/plain")}, data={"path": "doc2.txt"})
+    answer = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Remite", "received": "2026-11-16", "channel": "Correo electrónico",
+        "related": [{"letter_id": letter_id, "kind": "responde"}], "attachments": [annex["document_id"]]})
+    user.call("POST", f"{base}/correspondence/{answer['letter']['id']}/annexes/{annex['document_id']}/relations", 201, json={
+        "request_id": reiteration["request_id"], "item_id": by_numeral["2"]["id"], "relation_type": "PARCIAL"})
+
+    chain = user.call("GET", f"{base}/correspondence/{letter_id}/chain")  # se puede pedir desde cualquier oficio
+    assert [entry["paper_code"] for entry in chain["letters"]] == [original["letter"]["paper_code"], reiteration["letter"]["paper_code"]]
+    assert chain["letters"][0]["root"] and chain["unpaired"] == []
+    rows = {entry["numeral"]: entry for entry in chain["points"]}
+    assert [step["paper_code"] for step in rows["2"]["requested_in"]] == [original["letter"]["paper_code"], reiteration["letter"]["paper_code"]]
+    assert rows["2"]["status"] == "con_documentos" and rows["2"]["counts"]["PARCIAL"] == 1
+    assert rows["2"]["received"][0]["letter_code"] == answer["letter"]["paper_code"]
+    assert rows["2"]["due_letter"] == reiteration["letter"]["paper_code"]  # rige el plazo del reiterativo
+    assert rows["3"]["status"] == "sin_documentos" and rows["3"]["due_letter"] == original["letter"]["paper_code"]
+    # La respuesta al reiterativo también cuenta para el original en la supervisión
+    summary = user.call("GET", f"{base}/overview")["summary"]
+    assert next(entry for entry in summary["requests"] if entry["id"] == original["request_id"])["response"] == "parcial"
+    # No se quita un punto que un reiterativo repite
+    user.call("POST", f"{base}/request-items/{items['2']}/remove", 409, json={"reason": "Registrado por error"})
+
+
 def test_annex_files_later(context):
     """Archivos que llegan o se corrigen después: agregar, recuperar carpetas sin duplicar, reemplazar y retirar."""
     user, _, base, _ = context

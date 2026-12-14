@@ -441,6 +441,9 @@ def remove_item(item_id: str, data: s.AnnulInput, ctx: Access):
     for table in (m.Evidence, m.Assessment):
         if ctx.db.scalar(ctx.query(table).where(table.item_id == item.id).limit(1)) is not None:
             raise HTTPException(409, "El numeral ya tiene evidencia o evaluaciones vinculadas: corríjalo con «Editar».")
+    if ctx.db.scalar(ctx.query(m.Item).where(m.Item.reiterates_item_id == item.id,
+                                             m.Item.request_id.in_(vigencia.active_request_ids(ctx))).limit(1)) is not None:
+        raise HTTPException(409, "Un punto de un reiterativo repite este numeral: corrija primero el emparejamiento del reiterativo.")
     details = {"numeral": item.numeral, "text": item.text, "reason": data.reason}
     ctx.db.execute(delete(m.ItemRequirement).where(m.ItemRequirement.audit_id == ctx.audit_id,
                                                    m.ItemRequirement.item_id == item.id))

@@ -384,3 +384,20 @@ input::placeholder { font-weight: 400; }
 .annul-relations { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
   border: 1px solid var(--rojo); border-left-width: 4px; border-radius: 4px; padding: 10px 12px; background: #fff5f5; }
 .annul-relations p { margin: 0; flex: 1 1 320px; }
+/* Cadena del pedido (original y reiterativos) */
+.chain-card .card-header p.chain-steps { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.chain-steps > span { display: inline-flex; align-items: center; gap: 6px; }
+.chain-warning { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin: 0 20px 12px;
+  border-left: 4px solid #d99a00; background: #fff8e6; padding: 10px 12px; border-radius: 4px; }
+.chain-table { width: 100%; border-collapse: collapse; }
+.chain-table th, .chain-table td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid #e6e6e6; }
+.chain-table td em { color: var(--gris, #8f8f8f); font-style: normal; font-size: .85em; }
+.chain-reiterated { color: var(--azul); }
+.chain-note { padding: 8px 20px 16px; margin: 0; }
+.block { display: block; }
+.reiterates-select { display: inline-flex; gap: 6px; align-items: center; max-width: 100%; }
+.reiterates-select select { max-width: 520px; }
+.proposed-tag { display: inline-flex; gap: 3px; align-items: center; font-size: .8em; color: #9a6b00; font-style: normal; }
+.pairing-table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+.pairing-table td, .pairing-table th { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid #e6e6e6; }
+.pairing-table td:first-child { width: 55%; }

@@ -132,6 +132,29 @@ def overview(ctx: Viewer):
     return view
 
 
+def chain_answers(ctx, answers):
+    """Una respuesta a un reiterativo vale también para el oficio que reitera, y al revés: toda la cadena comparte
+    el mejor estado de respuesta (completa sobre parcial)."""
+    links = ctx.db.execute(select(m.CorrespondenceLink.source_id, m.CorrespondenceLink.target_id).where(
+        m.CorrespondenceLink.audit_id == ctx.audit_id, m.CorrespondenceLink.kind == "reitera",
+        m.CorrespondenceLink.source_id.not_in(select(m.Correspondence.id).where(
+            m.Correspondence.audit_id == ctx.audit_id, m.Correspondence.annulled)))).all()
+    group = {}
+
+    def find(node):
+        while group.get(node, node) != node:
+            node = group[node]
+        return node
+    for source, target in links:
+        group[find(source)] = find(target)
+    best = {}
+    for letter, state in answers.items():
+        root = find(letter)
+        best[root] = "completa" if state == "completa" or best.get(root) == "completa" else "parcial"
+    nodes = set(answers) | {node for link in links for node in link}
+    return {node: best[find(node)] for node in nodes if find(node) in best}
+
+
 def correspondence_summary(ctx):
     """Estado de la correspondencia para la supervisión: totales por parte y requerimientos por atender."""
     from sqlalchemy import func
@@ -161,6 +184,7 @@ def correspondence_summary(ctx):
                m.CorrespondenceLink.kind.not_in(("solicita_ampliacion", "referencia")),  # pedir plazo no es responder
                m.Correspondence.annulled.is_(False))):
         answers[target] = "completa" if completeness == "completa" or answers.get(target) == "completa" else "parcial"
+    answers = chain_answers(ctx, answers)
     pending = []
     for request in requests_:
         response = answers.get(request["letter_id"], "sin_respuesta")
