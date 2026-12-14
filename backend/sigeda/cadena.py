@@ -18,7 +18,7 @@ from pydantic import Field
 from sqlalchemy import select
 
 from . import models as m, schemas as s, vigencia
-from .workflow import Access, audits, log, request_views, stale
+from .workflow import Access, audit_calendar, audits, late_business_days, log, request_views, stale
 
 REITERATES = "reitera"
 # «punto 22», «punto N.° 22», «numeral 3.1», «literal b)», «ítem 4»
@@ -197,21 +197,23 @@ def evidence_rows(ctx, item_ids):
     if not item_ids:
         return []
     rows = ctx.db.execute(
-        select(m.Evidence, m.Occurrence.paper_code, m.Correspondence.paper_code, m.Correspondence.id, m.Document.name)
+        select(m.Evidence, m.Occurrence.paper_code, m.Correspondence.paper_code, m.Correspondence.id, m.Document.name,
+               m.Receipt.received)
         .join(m.Document, (m.Document.audit_id == m.Evidence.audit_id) & (m.Document.id == m.Evidence.document_id))
         .join(m.Occurrence, (m.Occurrence.audit_id == m.Evidence.audit_id) & (m.Occurrence.document_id == m.Evidence.document_id))
         .join(m.Correspondence, (m.Correspondence.audit_id == m.Occurrence.audit_id) & (m.Correspondence.id == m.Occurrence.letter_id))
+        .outerjoin(m.Receipt, (m.Receipt.audit_id == m.Occurrence.audit_id) & (m.Receipt.id == m.Occurrence.receipt_id))
         .where(m.Evidence.audit_id == ctx.audit_id, m.Evidence.item_id.in_(item_ids), m.Evidence.state != "rechazada",
                ~m.Occurrence.annulled, ~m.Correspondence.annulled, m.Correspondence.direction == "recibida")
         .order_by(m.Correspondence.part, m.Correspondence.seq, m.Occurrence.seq)).all()
     seen, result = set(), []
-    for evidence, file_code, letter_code, letter_id, name in rows:
+    for evidence, file_code, letter_code, letter_id, name, received in rows:
         if evidence.id in seen:
             continue
         seen.add(evidence.id)
         result.append({"item_id": evidence.item_id, "file_code": file_code, "letter_code": letter_code,
                        "letter_id": letter_id, "name": name, "relation_type": evidence.relation_type,
-                       "state": evidence.state, "document_id": evidence.document_id})
+                       "state": evidence.state, "document_id": evidence.document_id, "received": received})
     return result
 
 
@@ -254,6 +256,7 @@ def chain(letter_id: str, ctx: Access):
     for entry in evidence:
         by_item.setdefault(entry["item_id"], []).append(entry)
     order = {entry.id: position for position, entry in enumerate(letters)}
+    holidays, _ = audit_calendar(ctx)
     points = []
     for base_id, members in groups.items():
         owner, base = items[base_id]
@@ -261,6 +264,8 @@ def chain(letter_id: str, ctx: Access):
         received = [entry for _, member in members for entry in by_item.get(member.id, [])]
         last = members[-1][0]  # el plazo que rige es el del último oficio de la cadena que pide el punto
         view = views.get(last.id) or {}
+        for entry in received:  # constancia de lo que llegó después del plazo que rige
+            entry["late_days"] = late_business_days(view.get("due"), entry["received"], holidays)
         points.append({
             **point(owner, base),
             "requested_in": [{"letter_id": who.id, "paper_code": who.paper_code, "numeral": member.numeral,
@@ -271,6 +276,7 @@ def chain(letter_id: str, ctx: Access):
                        for kind in ("DIRECTA", "PARCIAL", "COMPLEMENTARIA", "REFERENCIAL")},
             "status": preliminary(received),
             "due": view.get("due"), "deadline": view.get("deadline"), "due_letter": last.paper_code,
+            "extension_pending": view.get("extension_pending"),
         })
     return {"letters": [{"id": entry.id, "paper_code": entry.paper_code, "number": entry.number, "issued": entry.issued,
                          "root": entry.id == root.id, "due": (views.get(entry.id) or {}).get("due"),

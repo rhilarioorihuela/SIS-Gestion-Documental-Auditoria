@@ -401,3 +401,10 @@ input::placeholder { font-weight: 400; }
 .pairing-table { width: 100%; border-collapse: collapse; margin: 12px 0; }
 .pairing-table td, .pairing-table th { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid #e6e6e6; }
 .pairing-table td:first-child { width: 55%; }
+/* Ampliación pedida por responder y oportunidad de la respuesta */
+.pending-extension { display: grid; gap: 4px; border-left: 4px solid #d99a00; background: #fff8e6; padding: 10px 12px; border-radius: 4px; margin-bottom: 12px; }
+.warning-text { color: #9a6b00; font-weight: 600; }
+.success-text { color: #4d7a00; font-weight: 600; }
+.summary-cell.alert-cell { border-top-color: #d99a00; background: #fff8e6; }
+.summary-cell.alert-cell small { color: #9a6b00; }
+.timeliness li { display: grid; gap: 4px; }

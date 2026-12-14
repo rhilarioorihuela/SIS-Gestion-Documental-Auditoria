@@ -78,6 +78,13 @@
 | Supervisor con facultades de jefe | Prueba de flujo actualizada: el supervisor configura el calendario y edita feriados. Captura en Edge con el botón "Nuevo oficio emitido" visible. |
 | Tesseract | **No instalado aún**: la red bloquea GitHub para descargas automáticas. Sin él, los escaneados siguen el camino anterior (PDF a la IA). |
 
+## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: ampliación pedida y fuera de plazo
+
+| Comprobación | Resultado |
+| --- | --- |
+| Suite completa (:8001, `sigeda_test`) | **33 aprobadas**. Nuevas: `test_pending_extension_and_late_days` y `test_extension_pending_denied_and_late` (pedido sin respuesta no vence y cuenta en la supervisión, denegada deja el plazo anterior, respuesta 3 días hábiles tarde en la ficha y el requerimiento). `test_business_days_and_extensions` ahora espera «ampliacion_pedida» con un pedido sin respuesta. |
+| Frontend | `npm run build` sin errores; capturas en Edge con datos sintéticos de `sigeda_test` (aviso en la ficha, oportunidad de la respuesta, supervisión), sin errores de página. |
+
 ## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: cadena del pedido
 
 | Comprobación | Resultado |

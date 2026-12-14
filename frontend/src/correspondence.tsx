@@ -240,7 +240,7 @@ function RequestDetail(props: PageContext & { record: RequestRecord; refresh: ()
       <section className="card detail-card"><h2>Respuestas y ampliaciones</h2>
         {record.responses?.length ? <ul className="detail-list">{record.responses.map((letter) => <li key={letter.id}><a href={`#/recibida/${letter.id}`}>{letterTitle(letter)}</a><span>{letter.subject}</span>
           {letter.receipts?.map((receipt) => <span className="small-link" key={receipt.id}>{displayDate(receipt.received)} · {receipt.channel}
-            {receipt.late && ' · Fuera del plazo vigente'}</span>)}</li>)}</ul>
+            {receipt.late && <strong className="danger-text"> · Fuera de plazo{receipt.late_days ? ` (${receipt.late_days} días hábiles)` : ''}</strong>}</span>)}</li>)}</ul>
           : <p className="muted">No se han vinculado respuestas.</p>}
         {record.extensions.map((extension) => <p key={extension.id} className="muted">Ampliación {extension.decision} · {extension.letter_id
           ? <a href={`#/emitida/${extension.letter_id}`}>{extension.reference}</a> : extension.reference}

@@ -46,7 +46,8 @@ def test_business_days_and_extensions():
     assert business_due(friday, 5, ["2026-10-12"]) == date(2026, 10, 19)
     request = {"original_due": date(2026, 10, 19)}
     requested = [{"decision": "solicitada", "effective": None, "created": 1, "granted_due": None}]
-    assert deadline(request, requested, date(2026, 10, 15)) == (date(2026, 10, 19), "vigente")
+    # Pedido sin respuesta de la comisión: se muestra «ampliación pedida» (no vigente ni vencido)
+    assert deadline(request, requested, date(2026, 10, 15)) == (date(2026, 10, 19), "ampliacion_pedida")
     granted = requested + [{"decision": "concedida", "effective": date(2026, 10, 16), "created": 2,
                             "granted_due": date(2026, 10, 27)}]
     assert deadline(request, granted, date(2026, 10, 15))[0] == date(2026, 10, 19)
@@ -284,3 +285,22 @@ def test_reiteration_pairing_proposal():
     assert propose("4", "Remitir el POI 2026 aprobado.", original) == "p4"            # misma numeración
     assert propose("1", "Remitir el POI.", original, hint="7") == "p7"                 # numeral indicado por la IA
     assert propose("99", "Remitir el POI.", original) is None
+
+
+def test_pending_extension_and_late_days():
+    """Pedido de ampliación sin respuesta y días hábiles de atraso (sin fines de semana ni feriados)."""
+    from datetime import datetime
+
+    from sigeda.workflow import late_business_days, pending_extension
+
+    t = lambda hour: datetime(2026, 11, 9, hour)  # noqa: E731
+    asked = {"decision": "solicitada", "created": t(10)}
+    assert pending_extension([asked]) == asked
+    assert pending_extension([asked, {"decision": "denegada", "created": t(11)}]) is None
+    assert pending_extension([{"decision": "concedida", "created": t(9)}, asked]) == asked  # segunda ampliación pedida
+    assert pending_extension([]) is None
+    due = date(2026, 11, 6)  # viernes
+    assert late_business_days(due, date(2026, 11, 6), set()) == 0
+    assert late_business_days(due, date(2026, 11, 9), set()) == 1      # el fin de semana no cuenta
+    assert late_business_days(due, date(2026, 11, 11), {"2026-11-10"}) == 2  # lunes 9 y miércoles 11
+    assert late_business_days(None, date(2026, 11, 11), set()) == 0

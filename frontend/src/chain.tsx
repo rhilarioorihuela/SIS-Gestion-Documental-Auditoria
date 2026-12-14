@@ -66,9 +66,11 @@ export function ChainSection({ api, base, letterId, editable, pair, version }: {
         <td>{entry.received.length ? <span className="stack-sm">{entry.received.map((received, index) => <span key={index} title={received.name}>
           <a href={`#/recibida/${received.letter_id}`} className="mono">{received.file_code}</a>{' '}
           <em>{received.relation_type ? RELATION_TYPES[received.relation_type].label : ''}{received.state === 'propuesta' ? ' · propuesta' : ''}</em>
+          {received.late_days ? <em className="danger-text"> · fuera de plazo ({received.late_days} d.h.)</em> : null}
         </span>)}</span> : <span className="muted">—</span>}</td>
         <td>{entry.due ? <>{displayDate(entry.due)} <Badge value={entry.deadline} /></> : <span className="muted">Sin notificar</span>}
-          <span className="muted block">de {entry.due_letter}</span></td>
+          <span className="muted block">de {entry.due_letter}</span>
+          {entry.extension_pending && <span className="warning-text block">Ampliación pedida · por responder</span>}</td>
         <td><span className={`badge badge-${STATUS[entry.status].tone}`} title={STATUS[entry.status].hint}><span />{STATUS[entry.status].label}</span></td>
       </tr>)}</tbody>
     </table></div>

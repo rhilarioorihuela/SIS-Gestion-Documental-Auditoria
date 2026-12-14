@@ -848,6 +848,51 @@ def test_annex_points(context):
     user.call("POST", f"{relations}/relations/clear", 409)  # anulado: ya no admite cambios
 
 
+def test_extension_pending_denied_and_late(context):
+    """Pedido de ampliación sin respuesta (no figura vencido), ampliación denegada y respuesta fuera de plazo."""
+    user, _, base, _ = context
+
+    def outgoing(name, **body):
+        draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+            "file": (name, synthetic_pdf(f"{name} {uuid4().hex}"), "application/pdf")})
+        return user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+            "entity": "Entidad ficticia", "subject": name, "number": f"{uuid4().hex[:8]}-2026", **body})
+
+    def incoming(received, related, **extra):
+        draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
+            "file": ("carta.pdf", synthetic_pdf(f"carta {uuid4().hex}"), "application/pdf")})
+        return user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+            "entity": "Entidad ficticia", "subject": "Carta", "received": received, "channel": "Correo electrónico",
+            "related": related, **extra})
+
+    original = outgoing("pedido.pdf", issued="2026-11-02", letter_type="requerimiento", requests_info=True, business_days=5,
+                        notified="2026-11-02", channel="SGD virtual", points=[{"numeral": "1", "text": "Remitir el POI."}])
+    request_id, letter = original["request_id"], original["letter"]["id"]
+    # La entidad pide ampliación el último día: mientras la comisión no responde, no figura como vencido
+    asked = incoming("2026-11-09", [{"letter_id": letter, "kind": "solicita_ampliacion"}], requested_days=5)
+    detail = user.call("GET", f"{base}/requests/{request_id}")
+    assert detail["due"] == "2026-11-09" and detail["deadline"] == "ampliacion_pedida"
+    assert detail["extension_pending"]["letter_id"] == asked["letter"]["id"] and detail["extension_pending"]["requested_days"] == 5
+    summary = user.call("GET", f"{base}/overview")["summary"]
+    entry = next(entry for entry in summary["requests"] if entry["id"] == request_id)
+    assert entry["extension_pending"] and not entry["overdue"] and summary["request_counts"]["ampliaciones_por_responder"] >= 1
+
+    # La comisión la deniega: rige el plazo anterior y vuelve a figurar vencido
+    outgoing("deniega.pdf", issued="2026-11-10", letter_type="ampliacion",
+             related=[{"letter_id": letter, "kind": "concede_ampliacion"}],
+             extension={"decision": "denegada", "days": None, "requested_days": 5, "effective": "2026-11-10"})
+    detail = user.call("GET", f"{base}/requests/{request_id}")
+    assert detail["due"] == "2026-11-09" and detail["deadline"] == "vencido" and detail["extension_pending"] is None
+
+    # La respuesta llega el jueves 12: 3 días hábiles fuera de plazo, con constancia en su ficha y en el requerimiento
+    answer = incoming("2026-11-12", [{"letter_id": letter, "kind": "responde"}])
+    sheet = user.call("GET", f"{base}/correspondence/{answer['letter']['id']}")
+    assert [(entry["id"], entry["due"], entry["late_days"]) for entry in sheet["timeliness"]] == [(letter, "2026-11-09", 3)]
+    detail = user.call("GET", f"{base}/requests/{request_id}")
+    receipt = next(response for response in detail["responses"] if response["id"] == answer["letter"]["id"])["receipts"][0]
+    assert receipt["late"] and receipt["late_days"] == 3
+
+
 def test_reiteration_chain(context):
     """Oficio original y reiterativo: emparejamiento de puntos, corrección con motivo y estado por punto en la cadena."""
     user, _, base, _ = context

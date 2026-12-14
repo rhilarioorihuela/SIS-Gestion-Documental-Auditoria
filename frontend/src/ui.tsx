@@ -21,7 +21,7 @@ const states: Record<string, [string, string]> = {
   completa: ['Completa', 'green'], completo: ['Procesado', 'green'], parcial: ['Parcial', 'amber'],
   pendiente: ['Pendiente', 'slate'], no_evaluable: ['No evaluable', 'slate'],
   no_aplicable_propuesta: ['No aplicable · propuesta', 'slate'], sin_evidencia: ['Sin evidencia', 'rose'],
-  vencido: ['Vencido', 'rose'], vigente: ['Vigente', 'green'], sin_notificar: ['Sin notificar', 'slate'],
+  vencido: ['Vencido', 'rose'], ampliacion_pedida: ['Ampliación pedida · por responder', 'amber'], vigente: ['Vigente', 'green'], sin_notificar: ['Sin notificar', 'slate'],
   emitida: ['Emitida', 'teal'], recibida: ['Recibida', 'blue'], error: ['Con error', 'rose'],
   procesando: ['Procesando', 'blue'], confirmada: ['Confirmada', 'green'],
   propuesta: ['Propuesta', 'amber'], rechazada: ['Rechazada', 'rose'], desactualizada: ['Por actualizar', 'amber'],

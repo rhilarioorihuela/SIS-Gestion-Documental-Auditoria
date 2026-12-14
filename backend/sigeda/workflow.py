@@ -270,7 +270,34 @@ def deadline(request, extensions, date_now):
     active = max(grants, key=lambda ext: (ext["effective"], ext["created"])) if grants else None
     due = active["granted_due"] if active else request["original_due"]
     state = "sin_notificar" if due is None else "vencido" if due < date_now else "vigente"
+    if due is not None and pending_extension(extensions):
+        state = "ampliacion_pedida"  # la entidad pidió ampliación y la comisión aún no responde: no se muestra vencido
     return due, state
+
+
+DECIDED = ("concedida", "parcial", "denegada")
+
+
+def pending_extension(extensions):
+    """Último pedido de ampliación de la entidad que la comisión aún no responde (concede, concede en parte o deniega)."""
+    asked = [ext for ext in extensions if ext["decision"] == "solicitada"]
+    if not asked:
+        return None
+    last = max(asked, key=lambda ext: ext["created"])
+    answered = any(ext["decision"] in DECIDED and ext["created"] >= last["created"] for ext in extensions)
+    return None if answered else last
+
+
+def late_business_days(due, received, holidays):
+    """Días hábiles transcurridos después del vencimiento hasta la recepción (0 si llegó a tiempo o falta un dato)."""
+    if due is None or received is None or received <= due:
+        return 0
+    blocked, count, day = set(holidays), 0, due
+    while day < received:
+        day += timedelta(days=1)
+        if day.weekday() < 5 and day.isoformat() not in blocked:
+            count += 1
+    return count
 
 
 def request_views(ctx, records):
@@ -296,6 +323,7 @@ def request_views(ctx, records):
         request["notification"] = notifications.get(request["id"])
         request["extensions"] = extensions.get(request["id"], [])
         request["due"], request["deadline"] = deadline(request, request["extensions"], date_now)
+        request["extension_pending"] = pending_extension(request["extensions"])
         request["item_count"] = counts.get(request["id"], 0)
     return requests_
 
@@ -316,6 +344,7 @@ def request_view(ctx, request, with_items=False):
         links = [link for link in links if link["source_id"] in responses]
         receipts = grouped(listing(ctx, m.Receipt, m.Receipt.letter_id.in_(list(responses))), "letter_id")
         due = result["due"]
+        holidays, _ = audit_calendar(ctx)
         result["responses"] = []
         for link in links:
             response = dict(responses[link["source_id"]])
@@ -323,6 +352,7 @@ def request_view(ctx, request, with_items=False):
             response["receipts"] = receipts.get(response["id"], [])
             for receipt in response["receipts"]:
                 receipt["late"] = receipt["received"] > due if due and receipt["received"] else None
+                receipt["late_days"] = late_business_days(due, receipt["received"], holidays)
             result["responses"].append(response)
     return result
 

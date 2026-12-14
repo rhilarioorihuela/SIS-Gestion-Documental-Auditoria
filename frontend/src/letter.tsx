@@ -78,6 +78,12 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
         </dl>
       </section>
       {extending && !request ? extensionCard : emitted ? <section className="card detail-card"><h2>Plazo y notificación</h2>
+        {request?.extension_pending && <div className="pending-extension">
+          <strong>La entidad pidió ampliación de plazo{request.extension_pending.requested_days ? ` (${request.extension_pending.requested_days} días hábiles)` : ''}</strong>
+          <span>Con {request.extension_pending.letter_id ? <a href={`#/recibida/${request.extension_pending.letter_id}`}>{request.extension_pending.reference}</a>
+            : request.extension_pending.reference}{request.extension_pending.effective ? `, recibido el ${displayDate(request.extension_pending.effective)}` : ''}.
+            Responda hoy o, a más tardar, mañana con un oficio de ampliación que indique los días concedidos (o la denegación).
+            Mientras tanto no figura como vencido.</span></div>}
         {request ? <><dl className="sheet-data">
           <dt>Notificación</dt><dd>{request.notification ? `${displayDate(request.notification.effective)} · ${request.notification.channel}` : 'Sin registrar'}</dd>
           <dt>Plazo</dt><dd>{request.business_days} días hábiles</dd>
@@ -93,6 +99,13 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
           {displayDate(receipt.received)} · {receipt.channel || 'Medio no informado'}
           {receipt.sgd_codes.length > 0 && ` · SGD ${receipt.sgd_codes.join(', ')}`}</li>)}</ul>
           : <p className="muted">Sin recepciones registradas.</p>}
+        {(sheet.timeliness || []).length > 0 && <><h3 className="form-section">Oportunidad de la respuesta</h3>
+          <ul className="detail-list timeliness">{sheet.timeliness!.map((entry) => <li key={entry.id}>
+            <span>Responde a <a href={`#/emitida/${entry.id}`}>{letterLabel(entry)}</a>{entry.due ? `, que vencía el ${displayDate(entry.due)}` : ' (sin vencimiento registrado)'}</span>
+            {entry.due && entry.received ? entry.late_days > 0
+              ? <strong className="danger-text">Fuera de plazo: {entry.late_days} día(s) hábil(es) después del vencimiento</strong>
+              : <span className="success-text">Dentro del plazo</span> : null}
+          </li>)}</ul></>}
       </section>}
     </div>
 

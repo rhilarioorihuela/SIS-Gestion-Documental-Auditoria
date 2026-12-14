@@ -192,10 +192,14 @@ def correspondence_summary(ctx):
         pending.append({"id": request["id"], "paper_code": letter.get("paper_code"), "number": letter.get("number"),
                         "subject": letter.get("subject"), "part": letter.get("part"), "due": request["due"],
                         "deadline": request["deadline"], "response": response,
+                        "extension_pending": request["extension_pending"],
                         "overdue": request["deadline"] == "vencido" and response != "completa"})
-    pending.sort(key=lambda entry: (entry["response"] == "completa", not entry["overdue"], entry["paper_code"] or ""))
+    pending.sort(key=lambda entry: (not entry["extension_pending"], entry["response"] == "completa", not entry["overdue"],
+                                    entry["paper_code"] or ""))
     counts = {state: sum(entry["response"] == state for entry in pending) for state in ("sin_respuesta", "parcial", "completa")}
-    return {"parts": totals, "requests": pending, "request_counts": {**counts, "vencidos": sum(e["overdue"] for e in pending)}}
+    return {"parts": totals, "requests": pending, "request_counts": {
+        **counts, "vencidos": sum(e["overdue"] for e in pending),
+        "ampliaciones_por_responder": sum(bool(e["extension_pending"]) for e in pending)}}
 
 
 @audits.put("")

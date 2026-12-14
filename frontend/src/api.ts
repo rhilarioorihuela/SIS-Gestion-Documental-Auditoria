@@ -22,7 +22,7 @@ export interface StageView {
 export interface CommissionEntry { part: 1 | 2; user_id: string; role: Exclude<Role, 'admin'>; name: string; cgr_code: string | null }
 export interface Overview { audit: Audit; stages: StageView[]; commission: CommissionEntry[]; summary?: SupervisionSummary }
 export interface CommissionInput { supervisor_id: string; chief_id: string; member_ids: string[] }
-export interface Receipt { id: string; received: string | null; channel: string; sgd_codes: string[]; completeness: string; late?: boolean | null }
+export interface Receipt { id: string; received: string | null; channel: string; sgd_codes: string[]; completeness: string; late?: boolean | null; late_days?: number }
 export interface Letter {
   id: string; direction: string; kind: string; number: string | null; issued: string | null;
   entity: string; recipient_name?: string | null; recipient_role?: string | null; subject: string; paper_code: string | null; comment: string; unit?: string | null; reference?: string | null; receipts?: Receipt[];
@@ -98,6 +98,8 @@ export interface LetterSheet extends Letter {
   letter_type?: LetterType | null; files: LetterFile[]; receipts: Receipt[];
   related: RelatedEntry[]; related_by: RelatedEntry[]; extension: ExtensionView | null;
   request: RequestRecord | null; history: HistoryEntry[];
+  /** Documento recibido: si llegó dentro del plazo de cada oficio que responde. */
+  timeliness?: (LetterSummary & { due: string | null; received: string | null; late_days: number })[];
 }
 export type RelatedEntry = LetterSummary & { relation: RelationKind | string };
 /** Ampliación que concede un oficio: decisión, días y, por oficio ampliado, vencimiento anterior y nuevo. */
@@ -107,9 +109,10 @@ export interface ExtensionView {
 }
 export interface SupervisionSummary {
   parts: Record<'1' | '2', { emitida: number; recibida: number; anulada: number }>;
-  request_counts: { sin_respuesta: number; parcial: number; completa: number; vencidos: number };
+  request_counts: { sin_respuesta: number; parcial: number; completa: number; vencidos: number; ampliaciones_por_responder?: number };
   requests: { id: string; paper_code: string | null; number: string | null; subject: string | null; part: number | null;
-    due: string | null; deadline: string; response: 'sin_respuesta' | 'parcial' | 'completa'; overdue: boolean }[];
+    due: string | null; deadline: string; response: 'sin_respuesta' | 'parcial' | 'completa'; overdue: boolean;
+    extension_pending?: PendingExtension | null }[];
 }
 export interface Notification { effective: string; channel: string; reference: string; document_id: string | null }
 export interface Extension {
@@ -119,7 +122,10 @@ export interface Extension {
 export interface RequestRecord {
   id: string; letter: Letter; due: string | null; original_due: string | null; deadline: string;
   notification: Notification | null; business_days: number; items?: Item[]; responses?: Letter[]; extensions: Extension[];
+  /** Pedido de ampliación de la entidad que la comisión aún no responde. */
+  extension_pending?: PendingExtension | null;
 }
+export interface PendingExtension { letter_id: string | null; reference: string; effective: string | null; requested_days: number | null }
 export interface Item {
   id: string; request_id: string; parent_id: string | null; numeral: string; text: string; requirements: string[];
   description?: string | null; legacy_status?: string | null; reiterates_item_id?: string | null;
@@ -255,7 +261,7 @@ export interface ChainReceived {
 }
 export interface ChainPoint extends ChainPointRef {
   requested_in: { letter_id: string; paper_code: string | null; numeral: string; item_id: string; text: string | null }[];
-  received: ChainReceived[]; counts: Record<'DIRECTA' | 'PARCIAL' | 'COMPLEMENTARIA' | 'REFERENCIAL', number>;
+  received: (ChainReceived & { received: string | null; late_days?: number })[]; extension_pending?: PendingExtension | null; counts: Record<'DIRECTA' | 'PARCIAL' | 'COMPLEMENTARIA' | 'REFERENCIAL', number>;
   status: 'sin_documentos' | 'propuestas_sin_confirmar' | 'con_documentos';
   due: string | null; deadline: string; due_letter: string | null;
 }

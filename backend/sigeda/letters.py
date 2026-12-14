@@ -10,11 +10,11 @@ Ampliación de plazo: el oficio de ampliación queda vinculado a cada oficio cuy
 vigente de ese oficio (ver workflow.chain_extensions).
 """
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
 from . import models as m, schemas as s
 from .workflow import (Access, audit_calendar, audits, chain_extensions, differences, letter_files, listing, log,
-                       request_view, row, today)
+                       late_business_days, request_view, request_views, row, today)
 
 CORRECTABLE = ("kind", "number", "issued", "entity", "recipient_name", "recipient_role", "unit", "reference",
                "subject", "comment", "letter_type")
@@ -84,6 +84,26 @@ def extension_view(ctx, letter):
             "effective": first.effective, "targets": sorted(targets, key=lambda entry: entry["paper_code"] or "")}
 
 
+def timeliness(ctx, letter):
+    """Documento de la entidad: si llegó dentro del plazo de cada oficio al que responde (constancia de lo tardío)."""
+    if letter.direction != "recibida":
+        return []
+    received = ctx.db.scalar(select(func.min(m.Receipt.received)).where(
+        m.Receipt.audit_id == ctx.audit_id, m.Receipt.letter_id == letter.id))
+    targets = [target for target, kind in related(ctx, letter.id, kinds=("responde",))]
+    requests = list(ctx.db.scalars(ctx.query(m.Request).where(m.Request.letter_id.in_([target.id for target in targets]))))
+    views = {view["letter_id"]: view for view in request_views(ctx, requests)}
+    holidays, _ = audit_calendar(ctx)
+    result = []
+    for target in targets:
+        view = views.get(target.id)
+        if view is None:
+            continue
+        result.append({**summary(target), "due": view["due"], "received": received,
+                       "late_days": late_business_days(view["due"], received, holidays)})
+    return result
+
+
 @audits.get("/correspondence/{letter_id}")
 def letter_sheet(letter_id: str, ctx: Access):
     letter = ctx.get(m.Correspondence, letter_id)
@@ -99,6 +119,7 @@ def letter_sheet(letter_id: str, ctx: Access):
                            for entry, kind in related(ctx, letter.id, outgoing=False, include_annulled=letter.annulled)],
             "extension": extension_view(ctx, letter),
             "request": view,
+            "timeliness": timeliness(ctx, letter),
             "history": history(ctx, targets)}
 
 

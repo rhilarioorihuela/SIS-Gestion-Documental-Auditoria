@@ -269,10 +269,14 @@ function SupervisionCard({ summary }: { summary: SupervisionSummary }) {
       <div className="summary-cell"><span>Requerimientos sin respuesta</span><strong>{counts.sin_respuesta}</strong></div>
       <div className="summary-cell"><span>Con respuesta parcial</span><strong>{counts.parcial}</strong></div>
       <div className="summary-cell"><span>Vencidos sin atención completa</span><strong>{counts.vencidos}</strong></div>
+      {Boolean(counts.ampliaciones_por_responder) && <div className="summary-cell alert-cell"><span>Ampliaciones pedidas por responder</span>
+        <strong>{counts.ampliaciones_por_responder}</strong><small>Responda hoy o, a más tardar, mañana</small></div>}
     </div>
     {open.length > 0 && <Table headings={['Código', 'Oficio', 'Asunto', 'Vence', 'Respuesta']}
       rows={open.map((entry) => [<strong className="mono">{entry.paper_code || '—'}</strong>, entry.number || '—', entry.subject || '—',
-        <span className={entry.overdue ? 'danger-text' : ''}>{displayDate(entry.due)}{entry.overdue ? ' · vencido' : ''}</span>,
+        entry.extension_pending ? <span className="warning-text">{displayDate(entry.due)} · ampliación pedida{entry.extension_pending.requested_days
+          ? ` (${entry.extension_pending.requested_days} días)` : ''} · por responder</span>
+          : <span className={entry.overdue ? 'danger-text' : ''}>{displayDate(entry.due)}{entry.overdue ? ' · vencido' : ''}</span>,
         <Badge value={entry.response} />])} />}
     {open.length === 0 && <p className="muted" style={{ padding: '0 18px 14px' }}>No hay requerimientos pendientes de atención.</p>}
     <p className="muted" style={{ padding: '0 18px 14px' }}>{RESPONSE_LABELS.completa}: {counts.completa} requerimiento(s) atendido(s) completamente.</p>
