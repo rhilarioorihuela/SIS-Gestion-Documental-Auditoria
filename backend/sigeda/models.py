@@ -601,3 +601,42 @@ class AuditLog(Scoped, Base):
     target: Mapped[str] = mapped_column(String(36))
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     details: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
+class AISession(Scoped, Base):
+    """Acceso de una IA externa (MCP): solo lectura y propuestas de evaluación (migraciones 0016 y 0017).
+
+    Sin letter_id es la conexión permanente de la auditoría (una sola, dirección fija, se pausa con revoked); con
+    letter_id es un acceso temporal a un pedido (forma anterior, ya no se abren nuevos)."""
+
+    __tablename__ = "ai_sessions"
+    __table_args__ = scoped(ref("letter_id", "correspondence"))
+    letter_id: Mapped[str | None] = mapped_column(String(36))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    token_hash: Mapped[str] = mapped_column(String(64))
+    label: Mapped[str] = mapped_column(String(120), default="")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    expires: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    key_version: Mapped[int] = mapped_column(Integer, default=1)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_used: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    calls: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class AssessmentProposal(Scoped, Base):
+    """Evaluación de un punto propuesta por la IA externa (o pegada del paquete); el auditor la acepta o descarta."""
+
+    __tablename__ = "assessment_proposals"
+    __table_args__ = scoped(ref("item_id", "request_items"), ref("session_id", "ai_sessions"))
+    item_id: Mapped[str] = mapped_column(String(36), index=True)
+    session_id: Mapped[str | None] = mapped_column(String(36))
+    origin: Mapped[str] = mapped_column(String(20), default="mcp")
+    coverage: Mapped[str] = mapped_column(String(30))
+    missing: Mapped[str] = mapped_column(Text, default="")
+    reasoning: Mapped[str] = mapped_column(Text, default="")
+    citations: Mapped[list] = mapped_column(JSONB, default=list)
+    state: Mapped[str] = mapped_column(String(20), default="propuesta")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    reviewed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assessment_id: Mapped[str | None] = mapped_column(String(36))

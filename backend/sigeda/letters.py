@@ -28,7 +28,7 @@ EDITABLE_RELATIONS = ("reitera", "responde", "referencia")  # concede_ampliacion
 HISTORY = ("comunicacion_emitida", "oficio_emitido_aceptado", "respuesta_registrada", "comunicacion_corregida",
            "requerimiento_creado", "numeral_creado", "numeral_editado", "numeral_retirado", "cargo_registrado",
            "comunicacion_anulada", "antecedente_retirado", "ampliacion_registrada", "ampliacion_corregida", "plazo_ampliado",
-           "puntos_emparejados")
+           "puntos_emparejados", "ia_externa_acceso_abierto", "ia_externa_acceso_revocado")
 
 
 def summary(letter):

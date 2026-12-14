@@ -275,3 +275,20 @@ export interface Pairing {
   points: (ChainPointRef & { reiterates_item_id: string | null; proposed_item_id: string | null })[];
   candidates: ChainPointRef[];
 }
+
+/** Evaluación por punto con apoyo de una IA externa (ChatGPT por MCP o paquete ZIP). */
+export type Coverage = 'completa' | 'parcial' | 'sin_evidencia' | 'no_evaluable' | 'no_aplicable_propuesta';
+export interface EvaluationCitation { codigo?: string; paginas?: string; cita?: string; document_id?: string; chunk_id?: string | null }
+export interface PointAssessment { id: string; number: number; coverage: Coverage; missing: string; limitations: string; origin: string; created: string; citations: EvaluationCitation[] }
+export interface AssessmentProposal { id: string; item_id: string; origin: 'mcp' | 'paquete'; coverage: Coverage; missing: string; reasoning: string; citations: EvaluationCitation[]; created: string }
+/** Conexión de la auditoría con ChatGPT (MCP): una sola, con dirección fija; path y url solo para jefatura y supervisión. */
+export interface AIAccess {
+  exists: boolean; tunnel_url: string | null; can_manage: boolean;
+  id?: string; created?: string; active?: boolean; last_used?: string | null; calls?: number; key_version?: number;
+  path?: string; url?: string | null;
+}
+export interface Evaluation extends Chain {
+  root: { id: string; paper_code: string | null; number: string | null; subject: string };
+  points: (ChainPoint & { assessment: PointAssessment | null; proposals: AssessmentProposal[] })[];
+  access: AIAccess;
+}

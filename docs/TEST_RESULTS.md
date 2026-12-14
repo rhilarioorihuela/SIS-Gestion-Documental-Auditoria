@@ -78,6 +78,23 @@
 | Supervisor con facultades de jefe | Prueba de flujo actualizada: el supervisor configura el calendario y edita feriados. Captura en Edge con el botón "Nuevo oficio emitido" visible. |
 | Tesseract | **No instalado aún**: la red bloquea GitHub para descargas automáticas. Sin él, los escaneados siguen el camino anterior (PDF a la IA). |
 
+## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: una conexión MCP por auditoría
+
+| Comprobación | Resultado |
+| --- | --- |
+| Suite completa (:8001, `sigeda_test`, migración 0017) | **34 aprobadas**. `test_point_evaluation_with_external_ai` actualizada: una sola conexión por auditoría (crearla de nuevo devuelve la misma dirección), listar_pedidos, `pedido` obligatorio por código C1 o número, pausar (rechaza), reanudar (misma dirección) y cambiar clave (la anterior deja de servir). |
+| Frontend | `npm run build` sin errores; capturas en Edge (tarjeta «Crear conexión para ChatGPT» y ventana), sin errores de página. |
+| Túnel en la red de la oficina | Cloudflare falla por QUIC y por HTTP/2 (puerto 7844 bloqueado); el agente de ngrok (`connect.ngrok-agent.com:443`) no completa el saludo TLS. Probar desde otra red. |
+| Base de trabajo | Respaldo `respaldos/sigeda-antes-0017-20261214-142555.dump` + `storage-antes-0017-…` y migración a 0017. |
+
+## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: evaluación por punto con IA externa
+
+| Comprobación | Resultado |
+| --- | --- |
+| Suite completa (:8001, `sigeda_test`, migración 0016) | **34 aprobadas**. Nueva `test_point_evaluation_with_external_ai`: acceso temporal MCP (initialize, tools/list, las cinco herramientas, clave alterada y acceso revocado rechazados), propuestas por MCP y por «Pegar resultado», aceptar exige archivo confirmado, propuesta revisada una sola vez, paquete ZIP con matriz y texto. |
+| Frontend | `npm run build` sin errores; capturas en Edge con datos sintéticos (opciones, acceso con dirección del túnel, revisar y aceptar), sin errores de página. |
+| Base de trabajo | Respaldo `respaldos/antes-0016-*` (pg_dump + archivos) y migración a 0016. |
+
 ## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: ampliación pedida y fuera de plazo
 
 | Comprobación | Resultado |

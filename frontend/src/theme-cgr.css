@@ -408,3 +408,27 @@ input::placeholder { font-weight: 400; }
 .summary-cell.alert-cell { border-top-color: #d99a00; background: #fff8e6; }
 .summary-cell.alert-cell small { color: #9a6b00; }
 .timeliness li { display: grid; gap: 4px; }
+/* Evaluación por punto */
+.evaluation-ai h2 { display: flex; align-items: center; gap: 8px; }
+.evaluation-options { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; padding: 0 20px 18px; }
+.evaluation-options > div { border: 1px solid #e3e6ea; border-radius: 6px; padding: 12px 14px; display: grid; gap: 8px; align-content: start; }
+.evaluation-options h3 { margin: 0; font-size: 15px; }
+.evaluation-options p { margin: 0; }
+.evaluation-table td { vertical-align: top; }
+.evaluation-table td:first-child { max-width: 360px; }
+.ai-proposal { display: grid; gap: 4px; border-left: 3px solid #0047b3; background: #f4f7fc; padding: 8px 10px; border-radius: 4px; margin-bottom: 6px; }
+.copy-row { display: flex; gap: 8px; }
+.copy-row input { flex: 1; font-family: monospace; font-size: 12px; }
+ol.steps { padding-left: 20px; display: grid; gap: 6px; }
+.block { display: block; }
+@media (max-width: 900px) { .evaluation-options { grid-template-columns: 1fr; } }
+.evaluation-options > div > .button, .evaluation-options .actions { justify-self: start; }
+.evaluation-options .detail-list li, .evaluation-table .link-button { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.evaluation-table .link-button { margin-top: 4px; }
+.evaluation-options .detail-list li > span { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.evaluation-options .link-button { display: inline-flex; align-items: center; gap: 4px; }
+ol.steps { list-style: decimal; margin: 8px 0; }
+ol.steps li { display: list-item; }
+
+/* Confirmación dentro de una ventana (p. ej. «Cambiar clave» de la conexión con ChatGPT). */
+.confirm-box { margin-top: 0.75rem; padding: 0.75rem; border: 1px solid #e01c19; border-radius: 6px; background: #fff7f7; }

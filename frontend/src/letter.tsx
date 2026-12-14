@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarClock, Eye, FileUp, FolderTree, Link2, ListPlus, PencilLine } from 'lucide-react';
+import { ArrowLeft, CalendarClock, ClipboardCheck, Eye, FileUp, FolderTree, Link2, ListPlus, PencilLine } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { AnnexDialog } from './annexes';
 import { ChainSection, PairingDialog } from './chain';
@@ -117,6 +117,8 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
         {editable && reiterates && <button className="button secondary compact" title="Qué punto del oficio reiterado repite cada punto"
           onClick={() => setDialog({ kind: 'pair', letterId: sheet.id })}><Link2 size={15} />Emparejar puntos</button>}
         {editable && <button className="button secondary compact" onClick={() => setDialog({ kind: 'item' })}><ListPlus size={15} />Agregar numeral</button>}
+        {(request.items || []).length > 0 && <a className="button primary compact" href={`#/evaluacion/${sheet.id}`}
+          title="¿Con todo lo recibido, cada punto está completo? Con apoyo de ChatGPT"><ClipboardCheck size={15} />Evaluación por punto</a>}
       </div></header>
       <Table headings={['N.°', 'Resumen', 'Texto completo', ...(editable ? ['Acciones'] : [])]} rows={(request.items || []).map((item) => [
         <strong>{item.parent_id ? '↳ ' : ''}{item.numeral}</strong>, item.description || '—', <span className="pre-line">{item.text}</span>,

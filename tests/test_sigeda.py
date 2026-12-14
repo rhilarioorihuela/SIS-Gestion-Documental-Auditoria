@@ -1090,3 +1090,116 @@ def test_reading_parts_api(context):
     mine = [name for name in names if f"{added['paper_code']} - expediente-obra" in name]
     assert mine and all("_parte-" in name for name in mine) and len(mine) == len(state["parts"])
     assert added["paper_code"] in archive.read("PARTES_PARA_LECTURA.txt").decode("utf-8")
+
+
+def test_point_evaluation_with_external_ai(context):
+    """Evaluación por punto: una conexión MCP fija por auditoría (solo lectura + propuestas; pausar y cambiar clave),
+    paquete ZIP, pegar resultado y revisión."""
+    from fastapi.testclient import TestClient
+    from sigeda.mcp_server import app as mcp_app
+
+    user, _, base, _ = context
+    draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("oficio.pdf", synthetic_pdf(f"oficio {uuid4().hex}"), "application/pdf")})
+    original = user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Pedido presupuestal", "number": f"{uuid4().hex[:8]}-2026",
+        "issued": "2026-11-02", "letter_type": "requerimiento", "requests_info": True, "business_days": 5,
+        "points": [{"numeral": "1", "text": "Remitir el PIA y el PIM 2025."}, {"numeral": "2", "text": "Remitir el POI 2025."}]})
+    letter_id = original["letter"]["id"]
+    items = {item["numeral"]: item["id"] for item in user.call("GET", f"{base}/requests/{original['request_id']}")["items"]}
+    draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("respuesta.pdf", synthetic_pdf(f"respuesta {uuid4().hex}"), "application/pdf")})
+    annex = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201, files={
+        "file": ("pia.pdf", synthetic_pdf(f"Presupuesto institucional de apertura PIA 2025 {uuid4().hex}"), "application/pdf")},
+        data={"path": "Presupuesto/pia.pdf"})
+    answer = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Remite", "received": "2026-11-06", "channel": "Correo electrónico",
+        "related": [{"letter_id": letter_id, "kind": "responde"}], "attachments": [annex["document_id"]]})
+    annex_code = next(entry["paper_code"] for entry in user.call("GET", f"{base}/correspondence/{answer['letter']['id']}/annexes")["files"]
+                      if entry["document_id"] == annex["document_id"])
+
+    # Sin archivos confirmados no se registra «parcial»; «sin evidencia» sí
+    user.call("POST", f"{base}/request-items/{items['1']}/evaluation", 422, json={"coverage": "parcial"})
+    user.call("POST", f"{base}/request-items/{items['2']}/evaluation", 201, json={"coverage": "sin_evidencia", "missing": "Todo"})
+
+    # Una sola conexión por auditoría, con dirección fija: crearla otra vez devuelve la misma
+    session = user.call("POST", f"{base}/ai-access", 201)
+    if not session["active"]:
+        session = user.call("POST", f"{base}/ai-access/pause", json={"paused": False})
+    assert session["active"] and session["path"].startswith("/mcp/") and session["can_manage"]
+    assert user.call("POST", f"{base}/ai-access", 201)["path"] == session["path"]
+    assert user.call("GET", f"{base}/ai-access")["path"] == session["path"]
+    mcp = TestClient(mcp_app)
+    rpc = lambda method, params=None, ident=1: mcp.post(session["path"], json={"jsonrpc": "2.0", "id": ident, "method": method, "params": params or {}})
+    hello = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "prueba"}}).json()
+    assert hello["result"]["serverInfo"]["name"] == "sade-evaluacion"
+    assert mcp.post(session["path"], json={"jsonrpc": "2.0", "method": "notifications/initialized"}).status_code == 202
+    assert {tool["name"] for tool in rpc("tools/list").json()["result"]["tools"]} >= {
+        "listar_pedidos", "listar_puntos", "leer_documento", "proponer_evaluacion"}
+    tool = lambda name, args=None: rpc("tools/call", {"name": name, "arguments": args or {}}).json()["result"]
+    code = original["letter"]["paper_code"]
+    assert code in tool("listar_pedidos")["content"][0]["text"]
+    assert tool("listar_puntos")["isError"]  # sin indicar el pedido
+    assert tool("listar_puntos", {"pedido": "C1.9.999"})["isError"]
+    points = tool("listar_puntos", {"pedido": code})
+    assert not points["isError"] and "Remitir el PIA" in points["content"][0]["text"]
+    assert "Remitir el PIA" in tool("listar_puntos", {"pedido": original["letter"]["number"]})["content"][0]["text"]
+    pedido = {"pedido": code}
+    listed = tool("listar_documentos", pedido)["content"][0]["text"]
+    assert annex_code in listed and "Presupuesto/pia.pdf" in listed
+    read = tool("leer_documento", {**pedido, "codigo": annex_code})["content"][0]["text"]
+    assert "apertura PIA 2025" in read
+    assert "apertura" in tool("buscar_texto", {**pedido, "consulta": "apertura"})["content"][0]["text"]
+    assert tool("leer_documento", {**pedido, "codigo": "C9.9.9"})["isError"]
+    proposed = tool("proponer_evaluacion", {**pedido, "punto": "1", "completitud": "parcial", "que_falta": "Falta el PIM 2025.",
+                                            "sustento": [{"codigo": annex_code, "paginas": "1"}], "razonamiento": "Solo trae el PIA."})
+    assert not proposed["isError"]
+    assert tool("proponer_evaluacion", {**pedido, "punto": "9", "completitud": "parcial", "que_falta": "", "sustento": [],
+                                        "razonamiento": ""})["isError"]
+    # Otra dirección o una clave alterada no entra
+    assert mcp.post(session["path"][:-3] + "xyz", json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 404
+
+    view = user.call("GET", f"{base}/correspondence/{letter_id}/evaluation")
+    rows = {point["numeral"]: point for point in view["points"]}
+    assert rows["1"]["proposals"][0]["coverage"] == "parcial" and rows["1"]["proposals"][0]["origin"] == "mcp"
+    assert rows["2"]["assessment"]["coverage"] == "sin_evidencia"
+    assert view["access"]["calls"] >= 6 and view["access"]["path"] == session["path"]
+
+    # Aceptar la propuesta exige un archivo confirmado para el punto
+    proposal_id = rows["1"]["proposals"][0]["id"]
+    user.call("POST", f"{base}/request-items/{items['1']}/evaluation", 422, json={"coverage": "parcial", "proposal_id": proposal_id})
+    user.call("POST", f"{base}/correspondence/{answer['letter']['id']}/annexes/{annex['document_id']}/relations", 201, json={
+        "request_id": original["request_id"], "item_id": items["1"], "relation_type": "PARCIAL"})
+    accepted = user.call("POST", f"{base}/request-items/{items['1']}/evaluation", 201, json={
+        "coverage": "parcial", "missing": "Falta el PIM 2025 (corregido por el auditor).", "proposal_id": proposal_id,
+        "citations": [{"codigo": annex_code, "paginas": "1"}]})
+    assert accepted["origin"] == "ia_externa_revisada" and accepted["number"] == 1
+    user.call("POST", f"{base}/request-items/{items['1']}/evaluation", 409, json={"coverage": "parcial", "proposal_id": proposal_id})
+
+    # Pausada, la IA no entra; reanudada, entra con la misma dirección; con la clave cambiada, la anterior ya no sirve
+    assert not user.call("POST", f"{base}/ai-access/pause", json={"paused": True})["active"]
+    assert rpc("ping").status_code == 404
+    assert user.call("POST", f"{base}/ai-access/pause", json={"paused": False})["path"] == session["path"]
+    assert rpc("ping").status_code == 200
+    rotated = user.call("POST", f"{base}/ai-access/rotate")
+    assert rotated["path"] != session["path"] and rotated["key_version"] == session["key_version"] + 1
+    assert rpc("ping").status_code == 404
+    assert mcp.post(rotated["path"], json={"jsonrpc": "2.0", "id": 1, "method": "ping"}).status_code == 200
+
+    # Paquete ZIP de respaldo y «Pegar resultado de la IA»
+    package = user.call("GET", f"{base}/correspondence/{letter_id}/evaluation/package", raw=True)
+    with zipfile.ZipFile(BytesIO(package)) as archive:
+        names = archive.namelist()
+        assert "INSTRUCCIONES.txt" in names and "MATRIZ.csv" in names
+        assert any(name.startswith(f"DOCUMENTOS/{annex_code}") and name.endswith(".texto.txt") for name in names)
+        assert "Remitir el POI 2025." in archive.read("MATRIZ.csv").decode("utf-8-sig")
+    pasted = "Resultado:\n```json\n" + '[{"punto": "2", "completitud": "sin_evidencia", "que_falta": "No remitió el POI.", "sustento": []},' \
+             ' {"punto": "7", "completitud": "completa"}]\n```'
+    imported = user.call("POST", f"{base}/correspondence/{letter_id}/evaluation/import", json={"text": pasted})
+    assert imported["created"] == 1 and "7" in imported["problems"][0]
+    user.call("POST", f"{base}/correspondence/{letter_id}/evaluation/import", 422, json={"text": "sin tabla"})
+    pending = user.call("GET", f"{base}/correspondence/{letter_id}/evaluation")
+    pasted_proposal = next(point for point in pending["points"] if point["numeral"] == "2")["proposals"][0]
+    assert pasted_proposal["origin"] == "paquete"
+    user.call("POST", f"{base}/assessment-proposals/{pasted_proposal['id']}/discard")
+    user.call("POST", f"{base}/assessment-proposals/{pasted_proposal['id']}/discard", 409)

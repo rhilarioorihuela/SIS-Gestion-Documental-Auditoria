@@ -8,4 +8,5 @@ export { AuditsPage, ChangePassword, ImportsPage, SettingsPage, UsersPage } from
 export { JobsPage, RepositoryPage, SearchPage } from './repository';
 export { CorrespondencePage, MatrixPage, RequestsPage } from './correspondence';
 export { LetterSheetPage } from './letter';
+export { EvaluationPage } from './evaluation';
 export { WorkPapersPage } from './workpapers';

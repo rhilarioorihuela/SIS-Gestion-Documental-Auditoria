@@ -13,7 +13,7 @@ import { HolidaysPage } from './holidays';
 import { AuditSheetPage, ROLE_LABELS } from './lifecycle';
 import {
   AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
-  LetterSheetPage, RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
+  EvaluationPage, LetterSheetPage, RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
 } from './pages';
 import { Field, Form, Heading, Message, Modal, PasswordInput, value } from './ui';
 
@@ -174,6 +174,7 @@ function App() {
     <Message kind={auditError ? 'error' : 'info'} value={auditError || (user ? 'Cree o seleccione una auditoría para comenzar.' : 'Cargando auditorías…')} /></>;
   else {
     switch (current.page) {
+      case 'evaluacion': content = <EvaluationPage {...pageProps} key={`${base}-eval-${current.detail}`} />; break;
       case 'emitida': case 'recibida': content = current.detail
         ? <LetterSheetPage {...pageProps} key={`${base}-${current.detail}`} direction={current.page as 'emitida' | 'recibida'} />
         : <CorrespondencePage {...pageProps} key={`${base}-${current.page}`} direction={current.page as 'emitida' | 'recibida'} />; break;
