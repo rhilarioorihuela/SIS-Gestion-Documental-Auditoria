@@ -16,7 +16,7 @@ from uuid import UUID
 from fastapi import File, Form, HTTPException, UploadFile
 from pydantic import Field
 
-from . import models as m, papers, partes, schemas as s
+from . import models as m, papers, partes, schemas as s, vigencia
 from .extraction import parts
 from .oficios import MODEL, AnalysisError, ai_available, ask, clip, pdf_content, read_pdf
 from .respuestas import GROUP, dispatch, folder_path, registered_as, resume_pending, safe_name
@@ -372,6 +372,67 @@ def review(letter_id: str, data: ReviewInput, ctx: Access):
         stale(ctx, relation.request_id, relation.item_id)
     log(ctx, "anexos_revisados", letter.id, state=data.state, count=len(relations))
     return {"updated": len(relations)}
+
+
+@audits.put("/correspondence/{letter_id}/annexes/relations/{relation_id}")
+def edit_relation(letter_id: str, relation_id: str, data: RelationInput, ctx: Access):
+    """El auditor corrige el punto o el tipo de una relación (propuesta de la IA o ya confirmada): queda confirmada."""
+    letter = editable_letter(ctx, letter_id)
+    relation = ctx.get(m.Evidence, relation_id)
+    requests = {request["id"]: request for request in answered_requests(ctx, letter)}
+    if relation.request_id not in requests or not any(item.document_id == relation.document_id for item in letter_files(ctx, letter)):
+        raise HTTPException(422, "La relación no pertenece a este documento.")
+    request = requests.get(str(data.request_id))
+    if request is None:
+        raise HTTPException(422, "El requerimiento no corresponde a los oficios que este documento responde.")
+    item_id = str(data.item_id) if data.item_id else None
+    if (item_id is None) != (data.relation_type == "NO_DETERMINADA"):
+        raise HTTPException(422, "Elija un punto, o «No determinada» sin punto.")
+    if item_id and all(item["id"] != item_id for item in request["items"]):
+        raise HTTPException(422, "El punto no pertenece a ese requerimiento.")
+    before = {"item": relation.item_id, "tipo": relation.relation_type, "estado": relation.state}
+    old_request, old_item = relation.request_id, relation.item_id
+    twin = ctx.db.scalar(ctx.query(m.Evidence).where(
+        m.Evidence.document_id == relation.document_id, m.Evidence.request_id == request["id"], m.Evidence.id != relation.id,
+        m.Evidence.item_id.is_(None) if item_id is None else m.Evidence.item_id == item_id).limit(1))
+    if twin:  # ya había otra relación del archivo con ese punto: se conserva una sola
+        twin.justification = twin.justification or relation.justification
+        ctx.db.delete(relation)
+        relation = twin
+    relation.request_id, relation.item_id, relation.relation_type = request["id"], item_id, data.relation_type
+    relation.state, relation.reviewer_id = "confirmada", ctx.user_id
+    if data.justification:
+        relation.justification = data.justification
+    if item_id:  # como al relacionar a mano: un punto asignado deja sin efecto el "No determinada" pendiente
+        for undetermined in ctx.db.scalars(ctx.query(m.Evidence).where(
+                m.Evidence.document_id == relation.document_id, m.Evidence.item_id.is_(None),
+                m.Evidence.state == "propuesta", m.Evidence.id != relation.id)):
+            ctx.db.delete(undetermined)
+    stale(ctx, old_request, old_item)
+    stale(ctx, request["id"], item_id)
+    log(ctx, "anexo_relacion_corregida", relation.id, document=relation.document_id, antes=before,
+        ahora={"item": item_id, "tipo": data.relation_type})
+    ctx.db.flush()
+    return row(relation)
+
+
+@audits.post("/correspondence/{letter_id}/annexes/relations/clear")
+def clear_relations(letter_id: str, ctx: Access):
+    """Quita de una vez todas las relaciones con puntos de los archivos del documento (paso previo para anularlo)."""
+    letter = editable_letter(ctx, letter_id)
+    relations = list(ctx.db.scalars(vigencia.letter_relations(ctx, letter)))
+    codes = {item.document_id: item.paper_code for item in letter_files(ctx, letter)}
+    numerals = {item.id: item.numeral for item in ctx.db.scalars(ctx.query(m.Item).where(
+        m.Item.id.in_([relation.item_id for relation in relations if relation.item_id])))}
+    removed = [{"archivo": codes.get(relation.document_id), "punto": numerals.get(relation.item_id),
+                "tipo": relation.relation_type, "estado": relation.state} for relation in relations]
+    for relation in relations:
+        stale(ctx, relation.request_id, relation.item_id)
+        ctx.db.delete(relation)
+    confirmed = sum(entry["estado"] == "confirmada" for entry in removed)
+    log(ctx, "relaciones_quitadas", letter.id, code=letter.paper_code, total=len(removed), confirmadas=confirmed,
+        detalle=removed[:500])
+    return {"removed": len(removed), "confirmed": confirmed}
 
 
 # --- Agregar, reemplazar y retirar archivos de un documento ya registrado ------------------------------

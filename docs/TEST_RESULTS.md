@@ -78,6 +78,13 @@
 | Supervisor con facultades de jefe | Prueba de flujo actualizada: el supervisor configura el calendario y edita feriados. Captura en Edge con el botón "Nuevo oficio emitido" visible. |
 | Tesseract | **No instalado aún**: la red bloquea GitHub para descargas automáticas. Sin él, los escaneados siguen el camino anterior (PDF a la IA). |
 
+## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: corregir y quitar relaciones
+
+| Comprobación | Resultado |
+| --- | --- |
+| Suite completa contra la API de pruebas (:8001, base `sigeda_test`, sin clave de IA) | **29 aprobadas**. `test_annex_points` amplía: bloqueo de la anulación con mensaje «Quitar todas las relaciones», `annul-check` con conteos, corrección de punto y tipo (queda confirmada; 422 si el tipo no corresponde), unión con la relación que ya existía, «Quitar todas» (3 confirmadas), anulación posterior y 409 al quitar en un anulado. |
+| Frontend | `npm run build` sin errores; capturas en Edge de «Anexos y puntos» (lápiz y botón), corrección de relación y ventana Anular. El diálogo de confirmación se canceló: no se cambiaron datos de la base de trabajo. |
+
 ## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: oficio emitido con IA
 
 | Comprobación | Resultado |

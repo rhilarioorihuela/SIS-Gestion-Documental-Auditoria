@@ -64,6 +64,20 @@ def label(letter):
     return letter.paper_code or " ".join(filter(None, [letter.kind, letter.number])) or letter.id
 
 
+def letter_relations(ctx, letter):
+    """Relaciones con puntos (evidencias) de los archivos vigentes de una comunicación, en cualquier estado."""
+    documents = select(m.Occurrence.document_id).where(m.Occurrence.audit_id == ctx.audit_id,
+                                                       m.Occurrence.letter_id == letter.id, ~m.Occurrence.annulled)
+    return ctx.query(m.Evidence).where(m.Evidence.document_id.in_(documents))
+
+
+def relation_counts(ctx, letter):
+    counts = {"confirmada": 0, "propuesta": 0, "rechazada": 0}
+    for evidence in ctx.db.scalars(letter_relations(ctx, letter)):
+        counts[evidence.state] = counts.get(evidence.state, 0) + 1
+    return {"confirmadas": counts["confirmada"], "propuestas": counts["propuesta"], "rechazadas": counts["rechazada"]}
+
+
 def annulment_blockers(ctx, letter):
     """Motivos que impiden anular la comunicación (lista vacía si se puede anular)."""
     reasons = []
@@ -80,6 +94,13 @@ def annulment_blockers(ctx, letter):
         reasons.append(f"{label(source)} {verb}")
     items = select(m.Item.id).join(m.Request, (m.Request.audit_id == m.Item.audit_id) & (m.Request.id == m.Item.request_id)) \
         .where(m.Item.audit_id == ctx.audit_id, m.Request.letter_id == letter.id)
+    if letter.direction == "recibida":
+        # Documento de la entidad: sus archivos sustentan puntos. Hay que quitar esas relaciones antes de anularlo.
+        confirmed = relation_counts(ctx, letter)["confirmadas"]
+        if confirmed:
+            reasons.append(f"tiene {confirmed} relación(es) confirmada(s) de sus archivos con puntos del requerimiento "
+                           "(evidencia). Quítelas con «Quitar todas las relaciones»")
+        return reasons
     evidence = ctx.db.scalar(select(m.Evidence.id).where(
         m.Evidence.audit_id == ctx.audit_id, m.Evidence.state == "confirmada",
         or_(m.Evidence.item_id.in_(items), m.Evidence.document_id.in_(

@@ -182,13 +182,23 @@ def annul_letter(letter_id: str, data: s.AnnulInput, ctx: Access):
     blockers = vigencia.annulment_blockers(ctx, letter)
     if blockers:
         raise HTTPException(409, f"No se puede anular {vigencia.label(letter)} porque " + "; ".join(blockers)
-                            + ". Anule o desvincule primero esos documentos.")
+                            + ". Resuelva primero lo indicado.")
     code = letter.paper_code
+    leftovers = list(ctx.db.scalars(vigencia.letter_relations(ctx, letter)))  # solo quedan propuestas o rechazadas
+    for evidence in leftovers:
+        ctx.db.delete(evidence)
     release_antecedents(ctx, letter, code)
     clear_extension(ctx, letter)  # un oficio de ampliación anulado deja de ampliar plazos
     papers.annul_letter(ctx, letter, data.reason)
-    log(ctx, "comunicacion_anulada", letter.id, code=code, reason=data.reason)
+    log(ctx, "comunicacion_anulada", letter.id, code=code, reason=data.reason, relaciones_sin_confirmar=len(leftovers))
     return row(letter)
+
+
+@audits.get("/correspondence/{letter_id}/annul-check")
+def annul_check(letter_id: str, ctx: Access):
+    """Lo que la pantalla de anulación muestra antes de anular: impedimentos y relaciones de sus archivos con puntos."""
+    letter = ctx.get(m.Correspondence, letter_id)
+    return {"blockers": vigencia.annulment_blockers(ctx, letter), "relations": vigencia.relation_counts(ctx, letter)}
 
 
 def release_antecedents(ctx, letter, code):

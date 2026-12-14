@@ -362,7 +362,7 @@ input::placeholder { font-weight: 400; }
 .annex-chip.rechazada { border-color: #c9c9c9; color: #888; background: #f5f5f5; text-decoration: line-through; }
 .annex-chip.undetermined.propuesta { border-color: #c99400; color: #7a5a00; background: #fff8e5; }
 .annex-add { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
-.annex-add select:first-child { min-width: 320px; max-width: 100%; }
+.annex-add select[aria-label="Punto"] { min-width: 320px; max-width: 100%; }
 .annex-points section { margin-bottom: 12px; }
 .annex-points h4 { margin: 6px 0; color: var(--titulo-card); }
 .annex-points details { border-bottom: 1px solid #eef0f2; }
@@ -379,3 +379,8 @@ input::placeholder { font-weight: 400; }
 .annex-chip.extends { border-color: #8f8f8f; color: #333; background: #f3f3f3; }
 .annex-parts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0; font-size: 12.5px; }
 .annex-parts strong { font-weight: 600; }
+.annex-clear { margin-left: auto; }
+.annul-check { padding: 0 20px; display: grid; gap: 8px; margin-top: 12px; }
+.annul-relations { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+  border: 1px solid var(--rojo); border-left-width: 4px; border-radius: 4px; padding: 10px 12px; background: #fff5f5; }
+.annul-relations p { margin: 0; flex: 1 1 320px; }

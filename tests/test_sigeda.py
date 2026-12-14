@@ -819,7 +819,33 @@ def test_annex_points(context):
     user.call("GET", f"{base}/correspondence/{requested['letter']['id']}/annexes", 422)
     # La evidencia confirmada impide anular la respuesta
     blocked = user.call("POST", f"{base}/correspondence/{letter_id}/annul", 409, json={"reason": "Error"})
-    assert "evidencia" in blocked["detail"].lower()
+    assert "evidencia" in blocked["detail"].lower() and "Quitar todas las relaciones" in blocked["detail"]
+    check = user.call("GET", f"{base}/correspondence/{letter_id}/annul-check")
+    assert check["relations"] == {"confirmadas": 3, "propuestas": 0, "rechazadas": 1} and len(check["blockers"]) == 1
+
+    # Corregir el punto y el tipo de una relación: queda confirmada con lo que eligió el auditor
+    pei_relation = next(r for r in by_code[f"{code}.2"]["relations"])
+    edited = user.call("PUT", f"{relations}/relations/{pei_relation['id']}", json={
+        "request_id": requested["request_id"], "item_id": item_1, "relation_type": "COMPLEMENTARIA"})
+    assert edited["item_id"] == item_1 and edited["relation_type"] == "COMPLEMENTARIA" and edited["state"] == "confirmada"
+    user.call("PUT", f"{relations}/relations/{pei_relation['id']}", 422, json={  # punto sin tipo válido
+        "request_id": requested["request_id"], "item_id": item_1, "relation_type": "NO_DETERMINADA"})
+    # Llevar la relación rechazada al punto que el archivo ya tenía: queda una sola relación con ese punto
+    merged = user.call("PUT", f"{relations}/relations/{undetermined['id']}", json={
+        "request_id": requested["request_id"], "item_id": item_2, "relation_type": "DIRECTA"})
+    assert merged["relation_type"] == "DIRECTA"
+    panel = user.call("GET", relations)
+    other_relations = next(file for file in panel["files"] if file["paper_code"] == f"{code}.3")["relations"]
+    assert [(r["item_id"], r["relation_type"], r["state"]) for r in other_relations] == [(item_2, "DIRECTA", "confirmada")]
+
+    # Quitar todas las relaciones de una vez y entonces sí anular
+    cleared = user.call("POST", f"{relations}/relations/clear")
+    assert cleared == {"removed": 3, "confirmed": 3}
+    assert user.call("GET", f"{base}/correspondence/{letter_id}/annul-check") == {
+        "blockers": [], "relations": {"confirmadas": 0, "propuestas": 0, "rechazadas": 0}}
+    assert user.call("GET", f"{base}/request-items/{item_1}/evidence") == []
+    user.call("POST", f"{base}/correspondence/{letter_id}/annul", json={"reason": "Registrado por error"})
+    user.call("POST", f"{relations}/relations/clear", 409)  # anulado: ya no admite cambios
 
 
 def test_annex_files_later(context):

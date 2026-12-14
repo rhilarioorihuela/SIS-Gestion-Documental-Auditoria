@@ -62,14 +62,26 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
   facultades de jefe; archivo principal con el código del oficio (C1.1.1) y adjuntos .1, .2. Lectura con Haiku 5.5 y
   botón para releer con Opus 5.5. Ficha del oficio con corrección de errores materiales (motivo obligatorio, historial) y visor de PDF.
   Documentos relacionados (reitera, amplía el plazo de, responde a, antecedente) y ampliación de plazo con días hábiles
-  contados desde el vencimiento vigente. Correspondencia recibida fase 1: envío = principal C2.p.n (o correo impreso) + anexos .1, .2, leído con IA, con recepción, relaciones y ampliación pedida. Fase 2: ventana «Anexos y puntos» (árbol de carpetas con ruta conservada, vista por punto, «Relacionar con IA» con lectura escalonada y costo previo, confirmación en bloque, relación manual con tipos DIRECTA/PARCIAL/COMPLEMENTARIA/REFERENCIAL/NO_DETERMINADA; agregar archivos o carpetas, reemplazar y retirar después; reintento automático de subidas). OCR también en escaneos con sello de firma digital. Anexo que amplía al principal u otro archivo del envío. Archivos de hasta 2 GB y «partes para lectura» de PDF > 200 MB (original intacto). Migraciones hasta `0014`.
+  contados desde el vencimiento vigente. Correspondencia recibida fase 1: envío = principal C2.p.n (o correo impreso) + anexos .1, .2, leído con IA, con recepción, relaciones y ampliación pedida. Fase 2: ventana «Anexos y puntos» (árbol de carpetas con ruta conservada, vista por punto, «Relacionar con IA» con lectura escalonada y costo previo, confirmación en bloque, relación manual con tipos DIRECTA/PARCIAL/COMPLEMENTARIA/REFERENCIAL/NO_DETERMINADA; agregar archivos o carpetas, reemplazar y retirar después; reintento automático de subidas). OCR también en escaneos con sello de firma digital. Anexo que amplía al principal u otro archivo del envío. Archivos de hasta 2 GB y «partes para lectura» de PDF > 200 MB (original intacto). Corregir punto y tipo de cada relación (lápiz) y «Quitar todas las relaciones» con confirmación, obligatorio antes de anular un recibido con relaciones confirmadas. Migraciones hasta `0014`.
 - Claude: clave `ANTHROPIC_API_KEY` solo en el entorno local (fuera de Git). Tesseract instalado por usuario en
   `%LOCALAPPDATA%\Programs\Tesseract-OCR` con `spa.traineddata`.
 - Entrega 3 (siguiente): reiterativos con estado por punto en la cadena, respuestas que valen para original y reiterativos,
-  ampliaciones de plazo (concedida, parcial, denegada y silencio administrativo positivo).
+  ampliaciones de plazo (concedida, parcial, denegada y silencio administrativo positivo). Decisiones del usuario (14/12/2026):
+  - Orden: (3) cadena original + reiterativos con emparejamiento de puntos; (4) ampliación denegada y marca «fuera de plazo»;
+    (5) módulo «Evaluación por punto» con MCP para ChatGPT (y paquete ZIP de respaldo).
+  - Reiterativo: solo repite puntos del original, a veces precisando el detalle; nunca pide información nueva (eso es otro
+    oficio). A veces conserva la numeración y a veces renumera («1. En el punto 22…»): la IA propone el emparejamiento y el
+    auditor lo confirma.
+  - Ampliación: la entidad la pide el último día hábil; la comisión responde el mismo día o al siguiente con un oficio que cita
+    el original y el pedido y fija los días concedidos. Mientras no se responde, se muestra «ampliación pedida – responder» y no
+    «vencido». La denegada (sobre todo en una segunda ampliación) deja el último plazo concedido y lo que llegue después se marca
+    «fuera de plazo (N días hábiles)» como constancia. **No** agregar campo de procedimiento sancionador.
+  - Completitud: un punto puede completarse sumando documentos parciales de distintas áreas. La relación por documento
+    (DIRECTA/PARCIAL…) no basta: hace falta la evaluación del punto con todo lo recibido (tabla `coverage_assessments`).
+  - IA externa para evaluar: **ChatGPT** (cuentas personales de pago, sin API; permitido mientras la entidad adopta una
+    herramienta), no Claude.ai. El usuario autorizó que lea documentos de la entidad y su texto. Pruebas: MCP en el equipo del
+    usuario expuesto con un túnel; la IA solo propone y el auditor confirma en SADE; cada consulta queda en la bitácora.
 - Pendiente / próximos pasos:
-  - **Decisión pendiente del usuario (anular un recibido con relaciones confirmadas, caso C2.1.2 con 59):** A) botón «Devolver las
-    confirmadas a revisión» en «Anexos y puntos»; B) en la anulación, casilla «Retirar también sus relaciones con puntos» (recomendada).
   - Fase 3 (estado por punto en la cadena y reiterativos), fase 4 (índice ampliado + MCP de solo lectura), fase 5 (importar índice de Drive).
   - «Failed to fetch» al subir dos PDF desde `D:\ver\RRHH\…` (no llegaron al servidor): se agregó reintento; confirmar si se repite.
   - Que el usuario siga revisando cada pantalla y pida ajustes.

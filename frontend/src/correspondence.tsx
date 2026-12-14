@@ -1,7 +1,7 @@
-import { ArrowLeft, Ban, CalendarPlus, Download, FileUp, ListPlus, Plus, Search } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { ArrowLeft, Ban, CalendarPlus, Download, Eraser, FileUp, ListPlus, Plus, Search } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import type {
-  Assessment, DocumentDetail, DocumentRecord, DraftList, Evidence, IncomingDraft, IncomingDraftList, Item, Letter, LetterDraft, MatrixRow,
+  Assessment, Client, DocumentDetail, DocumentRecord, DraftList, Evidence, IncomingDraft, IncomingDraftList, Item, Letter, LetterDraft, MatrixRow,
   Receipt, RequestRecord,
 } from './api';
 import { json } from './api';
@@ -16,6 +16,48 @@ import type { ViewableFile } from './viewer';
 import {
   Badge, Channel, Empty, Field, Form, Heading, LetterFields, Message, Modal, ReasonField, Remote, Table,
   displayDate, letterData, letterTitle, list, nullable, value, canWrite } from './ui';
+
+type AnnulCheck = { blockers: string[]; relations: { confirmadas: number; propuestas: number; rechazadas: number } };
+
+/**
+ * Antes de anular un documento recibido: si sus archivos tienen relaciones con puntos, se avisa y se ofrece quitarlas
+ * todas de una vez (con confirmación). Las confirmadas impiden anular; las propuestas o rechazadas se borran al anular.
+ */
+function AnnulRelations({ api, base, letter }: { api: Client; base: string; letter: Letter }) {
+  const [check, setCheck] = useState<AnnulCheck>();
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => api<AnnulCheck>(`${base}/correspondence/${letter.id}/annul-check`).then(setCheck)
+    .catch((reason: Error) => setError(reason.message)), [api, base, letter.id]);
+  useEffect(() => { load(); }, [load]);
+  if (!check) return error ? <Message value={error} /> : null;
+  const { confirmadas, propuestas } = check.relations;
+  const total = confirmadas + propuestas + check.relations.rechazadas;
+  const others = check.blockers.filter((reason) => !reason.includes('Quitar todas las relaciones'));  // ese lo explica el recuadro
+  async function clearAll() {
+    if (!confirm(`¿Está seguro de quitar todas las relaciones de ${letter.paper_code} con los puntos?\n\n`
+      + `Se quitarán ${total} relación(es), de ellas ${confirmadas} confirmada(s). Los archivos no se borran; `
+      + 'queda constancia en la bitácora. Esta acción no se puede deshacer.')) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api<{ removed: number }>(`${base}/correspondence/${letter.id}/annexes/relations/clear`, { method: 'POST' });
+      setNotice(`Se quitaron ${result.removed} relación(es). Ya puede anular el documento.`); await load();
+    } catch (reason) { setError((reason as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <div className="annul-check">
+    {others.length > 0 && <Message value={`No se puede anular todavía: ${others.join('; ')}.`} />}
+    {letter.direction === 'recibida' && confirmadas + propuestas > 0 && <div className="annul-relations">
+      <p>Sus archivos tienen <strong>{confirmadas}</strong> relación(es) confirmada(s){propuestas ? <> y <strong>{propuestas}</strong> propuesta(s) de la IA</> : ''} con puntos del requerimiento.
+        {confirmadas ? ' Para anular, primero quítelas.' : ' Las propuestas se borran al anular.'}</p>
+      <button type="button" className="button secondary compact danger-text" disabled={busy} onClick={clearAll}>
+        <Eraser size={15} />{busy ? 'Quitando…' : 'Quitar todas las relaciones'}</button>
+    </div>}
+    {notice && <Message kind="info" value={notice} />}
+    {error && <Message value={error} />}
+  </div>;
+}
 
 function Filter({ value, onChange, placeholder }: { value: string; onChange: (value: string) => void; placeholder: string }) {
   return <label className="search-input"><Search size={17} /><input aria-label={placeholder} placeholder={placeholder} value={value} onChange={(event) => onChange(event.target.value)} /></label>;
@@ -109,7 +151,9 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
             </div>,
           ])} />
     </section>
-    {annul && <Modal title={`Anular ${annul.paper_code}`} close={dismiss}><Form close={dismiss} label="Anular registro" onSave={async (form) => {
+    {annul && <Modal title={`Anular ${annul.paper_code}`} close={dismiss}>
+      <AnnulRelations api={api} base={base} letter={annul} />
+      <Form close={dismiss} label="Anular registro" onSave={async (form) => {
       await api(`${base}/correspondence/${annul.id}/annul`, json('POST', { reason: value(form, 'reason') })); dismiss(); refresh();
     }}>
       <Message kind="info" value={`El registro se conserva como anulado (con su motivo, en «Ver anulados») y el código ${annul.paper_code} queda libre: lo tomará el siguiente documento ${incoming ? 'recibido' : 'emitido'} de la misma parte.`} />

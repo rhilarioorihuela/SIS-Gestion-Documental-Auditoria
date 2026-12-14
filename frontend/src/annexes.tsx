@@ -1,4 +1,4 @@
-import { Check, ChevronRight, CornerDownRight, Download, ExternalLink, FileText, Folder, FolderUp, Link2, Loader2, Paperclip, Plus, RefreshCw, Scissors, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
+import { Check, ChevronRight, CornerDownRight, Download, Eraser, ExternalLink, FileText, Folder, FolderUp, Link2, Loader2, Paperclip, Pencil, Plus, RefreshCw, Scissors, Sparkles, Square, Trash2, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { AnnexFile, AnnexPanel, AnnexRelation, AnnexRelationType, Client, FileFetcher, ReadingParts, Receipt } from './api';
 import { json, withRetry } from './api';
@@ -121,6 +121,18 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
     setProgress(undefined);
     if (problems.length) setError(`No se pudieron leer ${problems.length} anexo(s). ${problems.slice(0, 3).join(' · ')}`);
   }
+  async function clearAll() {
+    const all = files.flatMap((file) => file.relations);
+    const sureCount = all.filter((relation) => relation.state === 'confirmada').length;
+    if (!all.length || !confirm(`¿Está seguro de quitar todas las relaciones de ${panel!.letter.paper_code} con los puntos?\n\n`
+      + `Se quitarán ${all.length} relación(es), de ellas ${sureCount} confirmada(s). Los archivos no se borran; `
+      + 'queda constancia en la bitácora. Esta acción no se puede deshacer.')) return;
+    setError(''); setNotice('');
+    try {
+      const result = await api<{ removed: number; confirmed: number }>(`${path}/relations/clear`, { method: 'POST' });
+      setNotice(`Se quitaron ${result.removed} relación(es) (${result.confirmed} confirmada(s)).`); await load();
+    } catch (reason) { setError((reason as Error).message); }
+  }
   async function review(relations: AnnexRelation[], state: AnnexRelation['state']) {
     if (!relations.length) return;
     setError('');
@@ -168,6 +180,8 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
             <Sparkles size={15} />Relacionar con IA ({pending.length} sin relacionar · aprox. US$ {panel.estimate.usd.toFixed(3)})</button>}
           {sure.length > 0 && <button className="button secondary compact" onClick={() => review(sure, 'confirmada')}>
             <Check size={15} />Confirmar las {sure.length} propuestas de confianza alta</button>}
+          {files.some((file) => file.relations.length) && <button className="button secondary compact danger-text annex-clear" onClick={clearAll}>
+            <Eraser size={15} />Quitar todas las relaciones</button>}
         </>}
       </div>}
 
@@ -203,6 +217,10 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
               setError('');
               try { await api(`${path}/${file.document_id}/relations`, json('POST', body)); await load(); }
               catch (reason) { setError((reason as Error).message); }
+            }} edit={async (relation, body) => {
+              setError('');
+              try { await api(`${path}/relations/${relation.id}`, json('PUT', body)); await load(); }
+              catch (reason) { setError((reason as Error).message); }
             }} />)}
         </details>)}
         {!shown.length && <p className="muted">No hay archivos con ese filtro.</p>}
@@ -214,15 +232,15 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
 
 type Points = Map<string, { id: string; numeral: string; summary: string; text: string; code: string }>;
 
-function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, retire, complement, open, review, add }: {
+function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, retire, complement, open, review, add, edit }: {
   file: AnnexFile; tools: PartTools; panel: AnnexPanel; points: Points; canRelate: boolean; canEdit: boolean; open: () => void;
   replace: (upload: File) => void; retire: () => void; complement: (target: string | null) => void;
   review: (relations: AnnexRelation[], state: AnnexRelation['state']) => void;
-  add: (body: { request_id: string; item_id: string | null; relation_type: AnnexRelationType; justification: string }) => Promise<void>;
+  add: (body: RelationBody) => Promise<void>;
+  edit: (relation: AnnexRelation, body: RelationBody) => Promise<void>;
 }) {
   const [adding, setAdding] = useState(false);
-  const [choice, setChoice] = useState('');
-  const [kind, setKind] = useState<AnnexRelationType>('DIRECTA');
+  const [editing, setEditing] = useState<AnnexRelation>();
   const [linking, setLinking] = useState(false);
   const others = panel.files.filter((entry) => entry.occurrence_id !== file.occurrence_id && entry.paper_code);
   return <div className={`annex-row${file.main ? ' main' : ''}`}>
@@ -253,12 +271,14 @@ function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, reti
           {point ? <><strong>{point.code} · {point.numeral}</strong> {point.summary}</> : <strong>Sin punto</strong>}
           <em>{type?.label}{relation.confidence && relation.state === 'propuesta' ? ` · ${relation.confidence}` : ''}</em>
           {canRelate && relation.state === 'propuesta' && <>
-            <button aria-label="Confirmar" title="Confirmar" onClick={() => review([relation], 'confirmada')}><Check size={13} /></button>
+            <button aria-label="Confirmar" title="Confirmar tal como está" onClick={() => review([relation], 'confirmada')}><Check size={13} /></button>
             <button aria-label="Rechazar" title="Rechazar" onClick={() => review([relation], 'rechazada')}><X size={13} /></button></>}
+          {canRelate && <button aria-label="Cambiar punto o tipo" title="Cambiar el punto o el tipo (Directa, Parcial…) y confirmar"
+            onClick={() => { setAdding(false); setEditing(relation); }}><Pencil size={12} /></button>}
           {canRelate && relation.state !== 'propuesta' && <button aria-label="Volver a revisar" title="Volver a propuesta" onClick={() => review([relation], 'propuesta')}><Undo2 size={13} /></button>}
         </span>;
       })}
-        {canRelate && !adding && <button className="link-button small-link" onClick={() => setAdding(true)}><Plus size={13} /> Punto</button>}
+        {canRelate && !adding && <button className="link-button small-link" onClick={() => { setEditing(undefined); setAdding(true); }}><Plus size={13} /> Punto</button>}
         {canEdit && !file.main && !linking && <button className="link-button small-link" title="Este anexo amplía o detalla otro archivo del mismo documento"
           onClick={() => setLinking(true)}><Link2 size={13} /> Relacionar con archivo</button>}
       </div>
@@ -271,25 +291,43 @@ function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, reti
         </select>
         <button className="button secondary compact" onClick={() => setLinking(false)}>Cancelar</button>
       </div>}
-      {adding && <div className="annex-add">
-        <select value={choice} onChange={(event) => setChoice(event.target.value)} aria-label="Punto">
-          <option value="">— Elija el punto —</option>
-          {panel.requests.map((request) => <optgroup key={request.id} label={`${request.code} · ${request.label}`}>
-            {request.items.map((item) => <option key={item.id} value={`${request.id}|${item.id}`}>{item.numeral}. {item.summary}</option>)}
-            <option value={`${request.id}|`}>No determinada (sin punto)</option>
-          </optgroup>)}
-        </select>
-        <select value={kind} onChange={(event) => setKind(event.target.value as AnnexRelationType)} aria-label="Tipo de relación">
-          {(Object.keys(RELATION_TYPES) as AnnexRelationType[]).filter((key) => key !== 'NO_DETERMINADA').map((key) =>
-            <option key={key} value={key} title={RELATION_TYPES[key].hint}>{RELATION_TYPES[key].label}</option>)}</select>
-        <button className="button primary compact" disabled={!choice} onClick={async () => {
-          const [request, item] = choice.split('|');
-          await add({ request_id: request, item_id: item || null, relation_type: item ? kind : 'NO_DETERMINADA', justification: '' });
-          setAdding(false); setChoice('');
-        }}>Guardar</button>
-        <button className="button secondary compact" onClick={() => setAdding(false)}>Cancelar</button>
-      </div>}
+      {adding && <RelationEditor panel={panel} label="Guardar" close={() => setAdding(false)} save={add} />}
+      {editing && <RelationEditor panel={panel} relation={editing} label="Guardar y confirmar" close={() => setEditing(undefined)}
+        save={async (body) => { await edit(editing, body); }} />}
     </div>
+  </div>;
+}
+
+type RelationBody = { request_id: string; item_id: string | null; relation_type: AnnexRelationType; justification: string };
+
+/** Elegir punto y tipo: para relacionar a mano o para corregir lo que propuso la IA (o lo ya confirmado). */
+function RelationEditor({ panel, relation, label, close, save }: {
+  panel: AnnexPanel; relation?: AnnexRelation; label: string; close: () => void; save: (body: RelationBody) => Promise<void>;
+}) {
+  const [choice, setChoice] = useState(relation ? `${relation.request_id}|${relation.item_id || ''}` : '');
+  const [kind, setKind] = useState<AnnexRelationType>(relation?.relation_type && relation.relation_type !== 'NO_DETERMINADA'
+    ? relation.relation_type : 'DIRECTA');
+  const [busy, setBusy] = useState(false);
+  const undetermined = choice.endsWith('|');
+  return <div className="annex-add">
+    {relation && <span className="muted">Corregir relación:</span>}
+    <select value={choice} onChange={(event) => setChoice(event.target.value)} aria-label="Punto">
+      <option value="">— Elija el punto —</option>
+      {panel.requests.map((request) => <optgroup key={request.id} label={`${request.code} · ${request.label}`}>
+        {request.items.map((item) => <option key={item.id} value={`${request.id}|${item.id}`}>{item.numeral}. {item.summary}</option>)}
+        <option value={`${request.id}|`}>No determinada (sin punto)</option>
+      </optgroup>)}
+    </select>
+    <select value={kind} disabled={undetermined} onChange={(event) => setKind(event.target.value as AnnexRelationType)} aria-label="Tipo de relación">
+      {(Object.keys(RELATION_TYPES) as AnnexRelationType[]).filter((key) => key !== 'NO_DETERMINADA').map((key) =>
+        <option key={key} value={key} title={RELATION_TYPES[key].hint}>{RELATION_TYPES[key].label} — {RELATION_TYPES[key].hint.toLowerCase()}</option>)}</select>
+    <button className="button primary compact" disabled={!choice || busy} onClick={async () => {
+      const [request, item] = choice.split('|');
+      setBusy(true);
+      try { await save({ request_id: request, item_id: item || null, relation_type: item ? kind : 'NO_DETERMINADA', justification: '' }); close(); }
+      finally { setBusy(false); }
+    }}>{label}</button>
+    <button className="button secondary compact" onClick={close}>Cancelar</button>
   </div>;
 }
 
