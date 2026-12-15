@@ -411,7 +411,80 @@ def tool_original(ctx, session, letter, args, documents):
         details["enlace"] = link
         details["enlace_vigencia"] = "15 minutos; pida otro con obtener_documento si vence"
     content.insert(0, {"type": "text", "text": json.dumps(details, ensure_ascii=False, indent=1)})
-    return {"content": content, "isError": False}
+    return {"content": content, "structuredContent": details, "isError": False}
+
+
+# --- Copias en ChatGPT (tarjeta «Guardar seleccionados en Biblioteca») ------------------------------------------
+WIDGET_URI = "ui://sade/copias-v1.html"
+WIDGET_MIME = "text/html;profile=mcp-app"
+MAX_COPIES = 20
+MAX_COPY_BYTES = 500 * 1024 * 1024  # ChatGPT admite hasta 512 MB por archivo
+
+
+def copy_name(entry):
+    """Nombre de la copia: el código SADE primero, para reconocerla en la Biblioteca y citarla."""
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", entry["nombre"] or "").strip() or "archivo"
+    return f"{entry['codigo']} - {name}"
+
+
+def widget_html():
+    return (Path(__file__).parent / "static" / "copias.html").read_text(encoding="utf-8")
+
+
+def widget_resource():
+    base = evaluacion.public_base() or ""
+    domains = [base] if base else []
+    return {"uri": WIDGET_URI, "mimeType": WIDGET_MIME, "text": widget_html(), "_meta": {
+        "ui": {"prefersBorder": True, "csp": {"connectDomains": domains, "resourceDomains": []}},
+        "openai/widgetCSP": {"connect_domains": domains, "resource_domains": []},
+        "openai/widgetDescription": "Lista de documentos de SADE para guardar como copia en la Biblioteca de ChatGPT."}}
+
+
+def tool_copies(ctx, session, letter, args, documents):
+    """Prepara la tarjeta para guardar copias de los originales (con su código SADE en el nombre) en ChatGPT."""
+    codes = [str(code).strip() for code in (args.get("codigos") or []) if str(code).strip()]
+    point = None
+    if not codes and args.get("punto"):
+        view = evaluacion.evaluation_view(ctx, letter)
+        point = find_point(view, args.get("punto"))
+        codes = list(dict.fromkeys(entry["file_code"] for entry in point["received"] if entry["file_code"]))
+    if not codes:
+        raise Problem("Indique los códigos C a conservar en 'codigos' (o un numeral en 'punto').")
+    if len(codes) > MAX_COPIES:
+        raise Problem(f"Elija hasta {MAX_COPIES} archivos por vez (pidió {len(codes)}).")
+    canonical = {code.upper(): code for code in documents}
+    files, problems = [], []
+    for wanted in codes:
+        code = canonical.get(wanted.upper())
+        if code is None:
+            problems.append(f"{wanted}: no pertenece a este pedido.")
+            continue
+        entry = documents[code]
+        path = original_path(ctx, entry["document_id"])
+        if path is None:
+            problems.append(f"{code}: el original no está en SADE (pendiente de verificación).")
+            continue
+        size = path.stat().st_size
+        if size > MAX_COPY_BYTES:
+            problems.append(f"{code}: pesa {size // 1048576} MB y ChatGPT no admite archivos de más de 512 MB.")
+            continue
+        suffix = extension(entry["nombre"])
+        mime = ("application/pdf" if suffix == ".pdf" else
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" if suffix in EXCEL else
+                "application/octet-stream")
+        files.append({"codigo": code, "nombre_original": entry["nombre"], "nombre_copia": copy_name(entry),
+                      "tipo": mime, "bytes": size, "enlace": file_link(session, entry)})
+    if not files:
+        raise Problem("Ningún archivo se puede copiar: " + " ".join(problems))
+    data = {"pedido": letter.paper_code, "punto": point["numeral"] if point else None, "archivos": files,
+            "problemas": problems}
+    text = (f"Se preparó la tarjeta con {len(files)} documento(s): "
+            + ", ".join(f"{entry['codigo']} → «{entry['nombre_copia']}»" for entry in files)
+            + ". El auditor debe pulsar «Guardar seleccionados en Biblioteca» en la tarjeta; ChatGPT no permite que un "
+            "conector adjunte archivos al chat por sí solo. Después, para que figuren como adjuntos, el auditor los agrega "
+            "con «+» → Biblioteca. Cuando una copia ya esté en la conversación, léala desde ahí y no vuelva a pedirla a SADE."
+            + (" Problemas: " + " ".join(problems) if problems else ""))
+    return {"content": [{"type": "text", "text": text}], "structuredContent": data, "isError": False}
 
 
 # --- PDF y otros por páginas ---------------------------------------------------------------------------------

@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 14px/1.45 -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; margin: 0; padding: 14px; color: #1f2933; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  p { margin: 4px 0 10px; color: #52606d; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+  td, th { padding: 6px 4px; border-bottom: 1px solid #e4e7eb; text-align: left; vertical-align: top; }
+  th { font-size: 12px; color: #52606d; font-weight: 600; }
+  code { font-size: 12px; }
+  .estado { font-size: 12px; white-space: nowrap; }
+  .ok { color: #1e7e34; } .error { color: #c0261b; } .muted { color: #7b8794; }
+  button { font: inherit; padding: 7px 12px; border-radius: 7px; border: 1px solid #c3cfd9; background: #fff; cursor: pointer; margin: 4px 6px 4px 0; }
+  button.primario { background: #0047b3; color: #fff; border-color: #0047b3; }
+  button:disabled { opacity: .55; cursor: default; }
+  .paso { background: #f5f7fa; border-left: 3px solid #0047b3; padding: 8px 10px; margin-top: 10px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>SADE · Copias de documentos en ChatGPT</h1>
+<p id="pedido">Cargando…</p>
+<table><thead><tr><th></th><th>Código SADE</th><th>Nombre de la copia</th><th>MB</th><th>Estado</th></tr></thead><tbody id="filas"></tbody></table>
+<button id="guardar" class="primario" disabled>Guardar seleccionados en Biblioteca</button>
+<button id="elegir" disabled>Agregar desde Biblioteca a este chat</button>
+<div id="aviso"></div>
+<div class="paso"><strong>Paso 2 (lo hace usted):</strong> para que la copia figure como <em>adjunto</em> del chat, pulse
+  <strong>«+»</strong> en el cuadro de mensaje, elija <strong>Biblioteca</strong> y marque los archivos cuyo nombre empieza con su
+  código SADE (por ejemplo «C2.1.2.4 - …»). También puede usar el botón «Agregar desde Biblioteca a este chat».</div>
+<script>
+(() => {
+  const api = () => window.openai || {};
+  const state = { data: null, saved: {} };
+  const $ = (id) => document.getElementById(id);
+
+  function restore() {
+    const widget = api().widgetState;
+    if (widget && widget.privateContent && widget.privateContent.saved) state.saved = widget.privateContent.saved;
+  }
+  function take(output) {
+    if (output && output.archivos && !state.data) { state.data = output; restore(); render(); }
+  }
+  function render() {
+    const data = state.data;
+    $('pedido').textContent = `Pedido ${data.pedido}${data.punto ? ' · numeral ' + data.punto : ''}: ${data.archivos.length} documento(s). `
+      + 'Marque los que desea conservar como copia en ChatGPT.';
+    $('filas').innerHTML = '';
+    for (const file of data.archivos) {
+      const done = state.saved[file.codigo];
+      const row = document.createElement('tr');
+      row.innerHTML = `<td><input type="checkbox" ${done ? '' : 'checked'}></td><td><code></code></td><td></td>`
+        + `<td>${(file.bytes / 1048576).toFixed(1)}</td><td class="estado"></td>`;
+      row.querySelector('code').textContent = file.codigo;
+      row.children[2].textContent = file.nombre_copia;
+      row.querySelector('input').dataset.codigo = file.codigo;
+      row.querySelector('.estado').innerHTML = done ? '<span class="ok">Guardado en Biblioteca</span>' : '<span class="muted">—</span>';
+      row.querySelector('.estado').id = 'estado-' + file.codigo;
+      $('filas').appendChild(row);
+    }
+    const upload = typeof api().uploadFile === 'function';
+    $('guardar').disabled = !upload;
+    $('elegir').disabled = typeof api().selectFiles !== 'function';
+    if (!upload) $('aviso').innerHTML = '<p class="error">Esta versión de ChatGPT no ofrece guardar archivos desde una app '
+      + '(window.openai.uploadFile no está disponible).</p>';
+  }
+  function status(code, html) { const cell = $('estado-' + code); if (cell) cell.innerHTML = html; }
+  async function freshLink(file) {
+    // El original se recupera con obtener_documento (enlace individual de 15 minutos) en el momento de guardar.
+    try {
+      const result = await api().callTool('obtener_documento', { pedido: state.data.pedido, codigo: file.codigo, forma: 'enlace' });
+      const data = result && (result.structuredContent || (result.content && JSON.parse(result.content[0].text)));
+      if (data && data.enlace) return data.enlace;
+    } catch (error) { /* se usa el enlace entregado con la lista */ }
+    return file.enlace;
+  }
+  function publish() {
+    const saved = Object.entries(state.saved);
+    api().setWidgetState && api().setWidgetState({
+      modelContent: saved.length ? 'Copias guardadas en la Biblioteca de ChatGPT (el nombre empieza con el código SADE): '
+        + saved.map(([code, item]) => `${item.nombre} (fileId ${item.fileId})`).join('; ')
+        + '. Para leerlas use estas copias de la conversación; no vuelva a pedirlas a SADE.' : '',
+      privateContent: { saved: state.saved },
+      imageIds: saved.map(([, item]) => item.fileId),
+    });
+  }
+  $('guardar').onclick = async () => {
+    $('guardar').disabled = true;
+    const chosen = [...document.querySelectorAll('#filas input:checked')].map((box) => box.dataset.codigo);
+    for (const code of chosen) {
+      const file = state.data.archivos.find((entry) => entry.codigo === code);
+      try {
+        status(code, 'Descargando de SADE…');
+        const response = await fetch(await freshLink(file));
+        if (!response.ok) throw new Error(`SADE respondió ${response.status}`);
+        const blob = await response.blob();
+        status(code, 'Guardando en Biblioteca…');
+        const copy = new File([blob], file.nombre_copia, { type: file.tipo || blob.type });
+        const { fileId } = await api().uploadFile(copy, { library: true });
+        state.saved[code] = { fileId, nombre: file.nombre_copia };
+        status(code, '<span class="ok">Guardado en Biblioteca</span>');
+        publish();
+      } catch (error) {
+        status(code, `<span class="error">No se guardó: ${String(error && error.message || error).slice(0, 120)}</span>`);
+      }
+    }
+    $('guardar').disabled = false;
+  };
+  $('elegir').onclick = async () => {
+    try {
+      const files = await api().selectFiles();
+      for (const file of files || []) {
+        const code = (file.fileName || '').split(' - ')[0];
+        state.saved[code || file.fileId] = { fileId: file.fileId, nombre: file.fileName };
+      }
+      publish();
+      $('aviso').innerHTML = `<p class="ok">${(files || []).length} archivo(s) de la Biblioteca agregados a este chat.</p>`;
+    } catch (error) {
+      $('aviso').innerHTML = `<p class="error">No se pudo abrir la Biblioteca: ${String(error && error.message || error)}</p>`;
+    }
+  };
+  take(api().toolOutput);
+  window.addEventListener('openai:set_globals', () => take(api().toolOutput));
+  window.addEventListener('message', (event) => {  // estándar MCP Apps
+    const message = event.data || {};
+    if (message.method === 'ui/notifications/tool-result') take(message.params && message.params.structuredContent);
+  });
+})();
+</script>
+</body>
+</html>

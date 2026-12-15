@@ -1423,6 +1423,32 @@ def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
     assert listed[-1]["GRUPO"] == "RELACIONADO_A_OTRO_PUNTO" and listed[-1]["RELACIONADO_CON_PUNTOS"] == ["2"]
     assert scan["ID_DOCUMENTO"] in {entry["ID_DOCUMENTO"] for entry in listed if entry["GRUPO"] == "SIN_RELACIONAR"}
     assert call("indice_punto", pedido=pedido, punto="99")["isError"]
+
+    # Copias en ChatGPT: tarjeta (recurso MCP Apps) con el código SADE en el nombre y descarga permitida desde otro origen
+    rpc = lambda method, **params: mcp.post(session["path"], json={"jsonrpc": "2.0", "id": 1, "method": method,
+                                                                    "params": params}).json()
+    tools = {tool["name"]: tool for tool in rpc("tools/list")["result"]["tools"]}
+    widget_uri = tools["guardar_copias"]["_meta"]["ui"]["resourceUri"]
+    assert rpc("initialize", protocolVersion="2025-06-18")["result"]["capabilities"]["resources"] is not None
+    assert [entry["uri"] for entry in rpc("resources/list")["result"]["resources"]] == [widget_uri]
+    widget = rpc("resources/read", uri=widget_uri)["result"]["contents"][0]
+    assert widget["mimeType"] == "text/html;profile=mcp-app" and "Guardar seleccionados en Biblioteca" in widget["text"]
+    assert widget["_meta"]["ui"]["csp"]["connectDomains"] == ["https://sade.prueba"]
+    assert "error" in rpc("resources/read", uri="ui://otro")
+    copies = call("guardar_copias", pedido=pedido, codigos=[excel.lower(), scan["ID_DOCUMENTO"], "C9.9.9"])
+    chosen = copies["structuredContent"]["archivos"]
+    assert [entry["codigo"] for entry in chosen] == [excel, scan["ID_DOCUMENTO"]]
+    assert chosen[1]["nombre_copia"] == f"{scan['ID_DOCUMENTO']} - Mapa_de_procesos_escaneado.pdf"
+    assert chosen[1]["tipo"] == "application/pdf" and "C9.9.9" in copies["structuredContent"]["problemas"][0]
+    fetched = mcp.get(chosen[1]["enlace"].removeprefix("https://sade.prueba"), headers={"Origin": "https://x.oaiusercontent.com"})
+    assert fetched.status_code == 200 and fetched.headers["access-control-allow-origin"] == "*"
+    assert fetched.content[:4] == b"%PDF" and len(fetched.content) == chosen[1]["bytes"]
+    assert mcp.options(chosen[1]["enlace"].removeprefix("https://sade.prueba")).status_code == 204
+    by_numeral = call("guardar_copias", pedido=pedido, punto="7")["structuredContent"]
+    assert [entry["codigo"] for entry in by_numeral["archivos"]] == [excel] and by_numeral["punto"] == "7"
+    assert call("guardar_copias", pedido=pedido)["isError"]
+    # obtener_documento también entrega sus datos estructurados (la tarjeta pide ahí el enlace vigente)
+    assert call("obtener_documento", pedido=pedido, codigo=excel, forma="enlace")["structuredContent"]["enlace"].startswith("https://sade.prueba/mcp/archivo/")
     # La hoja PUNTOS del Excel índice tiene la misma clasificación
     book = load_workbook(BytesIO(admin.call("GET", f"{demo_base}/exports/indice", raw=True)), read_only=True)
     sheet = list(book["PUNTOS"].iter_rows(values_only=True))

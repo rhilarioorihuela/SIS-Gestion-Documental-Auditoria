@@ -1,5 +1,19 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: copias de los originales en ChatGPT
+
+- `test_mcp_delivers_originals_without_indexing`: `tools/list` trae `guardar_copias` con `_meta.ui.resourceUri`; `initialize` declara
+  `resources`; `resources/list` y `resources/read` entregan la tarjeta (`text/html;profile=mcp-app`, CSP con el dominio de SADE); un
+  recurso ajeno es error. `guardar_copias` con códigos (uno en minúsculas y uno ajeno) devuelve los dos válidos con nombre
+  «<código> - <nombre>», tipo PDF y enlace; el ajeno queda en `problemas`; la descarga con cabecera Origin responde 200 con
+  `Access-Control-Allow-Origin: *` y los bytes del original; OPTIONS 204; por numeral (7) trae el archivo relacionado; sin
+  códigos ni numeral es error. `obtener_documento` entrega `structuredContent` con el enlace.
+- Tarjeta probada en Edge (Playwright) con una imitación de `window.openai`: pide el enlace vigente con `obtener_documento`,
+  descarga, llama `uploadFile(archivo, { library: true })` con el nombre «C2.1.2.4 - Plan de Desarrollo Concertado 2016-2021.pdf»,
+  publica `modelContent` e `imageIds`, y un enlace que falla (404) se informa por fila sin detener los demás. Sin errores de página.
+- `pytest tests`: **39 aprobadas**. `npm run build` correcto.
+- Validación en ChatGPT (sesión del usuario): pendiente (tabla por PDF en el informe de la entrega).
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: un chat por punto (indice_punto y hoja PUNTOS)
 
 - `test_mcp_delivers_originals_without_indexing` (expediente ficticio): `indice_punto` del numeral 7 trae el texto pedido y los grupos OFICIO_DEL_PEDIDO 1, RELACIONADO_AL_PUNTO 1 (el Excel del POI, confirmado), SIN_RELACIONAR 3 (incluye el escaneado) y RELACIONADO_A_OTRO_PUNTO 1 (el informe PEI, punto 2), en ese orden y sin `siguiente`; un numeral inexistente es error. La hoja PUNTOS del Excel índice tiene la misma clasificación y la consulta `indice_punto pedido=C1.1.1 punto=7`. La prueba del índice importado espera la hoja PUNTOS.
