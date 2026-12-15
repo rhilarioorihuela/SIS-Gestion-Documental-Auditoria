@@ -9,6 +9,12 @@ services:
   backend:
     environment:
       SIGEDA_MCP_URL: https://${SIGEDA_HOST:?Defina SIGEDA_HOST en .env}
+  worker:
+    # Lectura automática (texto y OCR) de lo que se sube. Decisión del usuario (15/12/2026): pausada en el servidor
+    # (WORKER_REPLICAS=0 en .env) porque ChatGPT lee los originales por MCP y el OCR ocupaba el procesador.
+    # Para reanudarla: WORKER_REPLICAS=1 en .env y `docker compose ... up -d`. Los pendientes se conservan.
+    deploy:
+      replicas: ${WORKER_REPLICAS:-1}
   mcp:
     image: sigeda-backend:0.2
     command: ["uvicorn", "sigeda.mcp_server:app", "--host", "0.0.0.0", "--port", "8010", "--proxy-headers",
