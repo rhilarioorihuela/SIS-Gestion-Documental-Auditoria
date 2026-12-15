@@ -96,6 +96,7 @@ def poi_excel():
     sheet = book.create_sheet("POI 2024")
     sheet["A1"] = "POI 2024 - Gobierno Regional de Demostración (ficticio)"
     sheet["A2"] = "Fuente: aplicativo CEPLAN V.01 (simulado)"
+    sheet["JQ4"] = "Activo AO"  # columna lejana (más allá de la 200), como en los Excel reales del aplicativo
     headers = ["Código OEI", "Objetivo estratégico institucional", "Código AEI", "Acción estratégica institucional",
                "Código AOI", "Actividad operativa", "Unidad orgánica", "Meta física", "Presupuesto (S/)"]
     for column, header in enumerate(headers, 1):

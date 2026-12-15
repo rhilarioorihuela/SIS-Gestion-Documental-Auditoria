@@ -14,11 +14,13 @@ export const COVERAGE: Record<Coverage, { label: string; tone: string }> = {
   no_aplicable_propuesta: { label: 'No aplicable', tone: 'slate' },
 };
 const ORIGIN: Record<string, string> = { manual: 'auditor', ia_externa_revisada: 'propuesta de IA revisada por el auditor' };
-const prompt = (pedido: string) => `Conéctate a SADE y evalúa el pedido ${pedido}: punto por punto, si lo que envió la entidad atiende completamente lo que pidió la comisión.
-1) Usa indice_pedido con pedido = ${pedido}: numerales, respuestas y todos los archivos (también los no vinculados).
-2) Lee tú los archivos desde su original aunque SADE no tenga su texto: leer_paginas (modo imagen para los escaneos), leer_excel u obtener_documento.
-3) Para cada numeral dime: completa, parcial, sin evidencia o no evaluable; qué falta exactamente; y el sustento (código del archivo con la página, o la hoja y el rango de celdas). Si un archivo recibido no se puede abrir, indícalo como «pendiente de verificación».
-4) Solo cuando te lo confirme, registra cada conclusión con proponer_evaluacion.`;
+const prompt = (pedido: string) => `Conéctate a SADE y evalúa el pedido ${pedido}: numeral por numeral, si lo que envió la entidad atiende completamente lo que pidió la comisión.
+1) Usa indice_pedido con pedido = ${pedido} y recorre TODO el inventario: mientras archivos.siguiente no sea null, vuelve a llamar con ese «desde». Revisa también los archivos sin vincular a ningún numeral.
+2) Abre cada archivo pertinente desde su original, aunque SADE no tenga su texto, con la herramienta adecuada: leer_paginas para PDF (modo imagen para las páginas escaneadas), Word y texto; leer_excel para Excel (hojas, rangos y buscar); obtener_documento para el original completo u otros formatos.
+3) Agota las continuaciones pertinentes: si una respuesta trae «siguiente» (más páginas, más filas o una búsqueda que no terminó), sigue hasta que sea null o explica por qué no hace falta. Un «Sin coincidencias» solo es definitivo si busqueda_completa es true.
+4) Para cada numeral dime: completa, parcial, sin evidencia o no evaluable; qué falta exactamente; y el sustento con el código del archivo y la página, o la hoja y el rango de celdas (por ejemplo «C2.1.2.43, POI 2024!A4:E14»).
+5) Distingue en tu respuesta: archivos que abriste, contenido que revisaste efectivamente (páginas o rangos) y archivos pendientes de verificación (recibidos pero que no pudiste abrir o leer).
+6) No uses proponer_evaluacion hasta que yo te lo confirme expresamente; después registra cada conclusión con los códigos tal como figuran en indice_pedido.`;
 // Ubicación citada: «3-4» es página; «POI 2024!A4:E14» es hoja y rango y se muestra tal cual.
 const place = (value: string) => ` (${/^\d/.test(value) ? 'pág. ' : ''}${value})`;
 

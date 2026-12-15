@@ -365,8 +365,11 @@ def parse_result(text):
     return data
 
 
-def store_proposal(ctx, points, entry, origin, session_id=None):
-    """Guarda una propuesta de evaluación (nunca la evaluación vigente). Devuelve (propuesta, error)."""
+def store_proposal(ctx, points, entry, origin, session_id=None, valid_codes=None):
+    """Guarda una propuesta de evaluación (nunca la evaluación vigente). Devuelve (propuesta, error).
+
+    valid_codes: códigos C del inventario del pedido (chain_documents). Cada código citado en el sustento debe estar
+    ahí (puede ser un archivo aún sin vincular al numeral); si alguno no está, la propuesta no se guarda."""
     numeral = str(entry.get("punto") or "").strip().rstrip(".")
     point = next((point for point in points if point["numeral"].strip().rstrip(".") == numeral), None)
     if point is None:
@@ -379,6 +382,18 @@ def store_proposal(ctx, points, entry, origin, session_id=None):
     citations = [{"codigo": str(item.get("codigo") or "")[:60], "paginas": str(item.get("paginas") or "")[:60],
                   "cita": str(item.get("cita") or "")[:600]}
                  for item in (entry.get("sustento") or []) if isinstance(item, dict)][:60]
+    if valid_codes is not None:
+        canonical = {code.upper(): code for code in valid_codes}
+        unknown = []
+        for item in citations:
+            found = canonical.get(item["codigo"].strip().upper())
+            if found is None:
+                unknown.append(item["codigo"] or "(sin código)")
+            else:
+                item["codigo"] = found
+        if unknown:
+            return None, (f"Punto {numeral}: el sustento cita código(s) que no figuran en el inventario del pedido: "
+                          f"{', '.join(unknown)}. Use los códigos de indice_pedido; la propuesta no se guardó.")
     proposal = ctx.add(m.AssessmentProposal, item_id=point["id"], session_id=session_id, origin=origin, coverage=coverage,
                        missing=str(entry.get("que_falta") or "")[:6000], reasoning=str(entry.get("razonamiento") or "")[:6000],
                        citations=citations)
@@ -388,12 +403,14 @@ def store_proposal(ctx, points, entry, origin, session_id=None):
 @audits.post("/correspondence/{letter_id}/evaluation/import")
 def import_result(letter_id: str, data: ImportInput, ctx: Access):
     """«Pegar resultado de la IA»: el JSON que devolvió ChatGPT con el paquete se guarda como propuestas por revisar."""
-    view = evaluation_view(ctx, ctx.get(m.Correspondence, letter_id))
+    letter = ctx.get(m.Correspondence, letter_id)
+    view = evaluation_view(ctx, letter)
+    valid_codes = {entry["codigo"] for entry in chain_documents(ctx, cadena.chain_letters(ctx, letter))}
     created, problems = 0, []
     for entry in parse_result(data.text):
         if not isinstance(entry, dict):
             continue
-        proposal, problem = store_proposal(ctx, view["points"], entry, "paquete")
+        proposal, problem = store_proposal(ctx, view["points"], entry, "paquete", valid_codes=valid_codes)
         created += proposal is not None
         if problem:
             problems.append(problem)

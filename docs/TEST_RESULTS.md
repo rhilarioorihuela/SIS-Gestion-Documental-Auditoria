@@ -99,6 +99,13 @@
 | Supervisor con facultades de jefe | Prueba de flujo actualizada: el supervisor configura el calendario y edita feriados. Captura en Edge con el botón "Nuevo oficio emitido" visible. |
 | Tesseract | **No instalado aún**: la red bloquea GitHub para descargas automáticas. Sin él, los escaneados siguen el camino anterior (PDF a la IA). |
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: revisión del MCP (búsqueda, límites y sustento)
+
+| Comprobación | Resultado |
+| --- | --- |
+| `test_mcp_delivers_originals_without_indexing` (ampliada) | «Activo AO» en `JQ4` (columna 277) encontrado con `busqueda_completa`; «Sin coincidencias» definitivo solo con búsqueda completa; rango Excel invertido y páginas `desde=4, hasta=2` rechazados. Con límites reducidos en la prueba: la página del oficio llega en varios tramos con `desde_caracter` y unida es idéntica al texto completo; el inventario llega en tramos sin repetir ni perder archivos (6); el rango Excel se completa siguiendo `siguiente` (también cuando la hoja termina antes del rango pedido); la búsqueda limitada a 2 coincidencias continúa hasta completar; `text_result` con un contenido mayor al máximo responde error legible y no JSON recortado. Sustento con código inexistente rechazado y no guardado; un archivo sin vincular (en minúsculas) aceptado y normalizado. |
+| `test_point_evaluation_with_external_ai` (ampliada) | `listar_documentos` con `siguiente` nulo; propuesta con un código ajeno rechazada (nombra el código, no se guarda); «Pegar resultado de la IA» con un código inexistente lo informa y no crea la propuesta. |
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: MCP entrega los originales sin esperar el OCR
 
 | Comprobación | Resultado |

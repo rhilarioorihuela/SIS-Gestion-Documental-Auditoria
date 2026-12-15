@@ -38,6 +38,13 @@ MAX_IMAGE_PAGES = 4                  # páginas por llamada en modo imagen (cada
 MAX_TEXT_PAGES = 30
 MAX_CELLS = 3000
 INVENTORY_PAGE = 60
+# Límites por respuesta, medidos ANTES de serializar: cada llamada entrega registros, páginas o celdas completos y
+# dice en 'siguiente' cómo continuar (nunca se recorta el JSON).
+RESPONSE_BUDGET = 100_000            # caracteres del JSON de una respuesta
+TEXT_BUDGET = 80_000                 # texto de páginas o celdas por llamada
+IMAGE_BUDGET = 6_000_000             # base64 de las imágenes de páginas por llamada
+MAX_MATCHES = 200
+MAX_SEARCH_CELLS = 400_000           # celdas con valor examinadas por llamada al buscar
 DIGITAL_MIN = 40                     # caracteres útiles para considerar que la página tiene texto digital
 EXCEL = (".xlsx", ".xlsm")
 MAX_EXCEL_BYTES = 60 * 1024 * 1024
@@ -137,62 +144,118 @@ def page_count(path):
         return None
 
 
+def size_of(value):
+    """Caracteres que ocupa un valor ya serializado (así se mide el límite antes de serializar la respuesta)."""
+    return len(json.dumps(value, ensure_ascii=False, default=str))
+
+
 def tool_index(ctx, session, letter, args, documents):
-    """Pedido → oficios → numerales (con sus archivos) → respuestas → inventario completo (por páginas)."""
-    view = evaluacion.evaluation_view(ctx, letter)
+    """Pedido → oficios → numerales (con sus archivos) → respuestas → inventario completo, en tramos que caben enteros."""
+    inventory = list(documents.values())
+    first = number_arg(args, "desde", 0) or ((number_arg(args, "pagina", 1) - 1) * INVENTORY_PAGE + 1)
+    if first > max(1, len(inventory)):
+        raise Problem(f"El inventario tiene {len(inventory)} archivo(s): use desde entre 1 y {len(inventory)}.")
+    result = {"pedido": None}
+    if first == 1:  # la cabecera (oficios, numerales y respuestas) va solo en el primer tramo
+        result.update(index_header(ctx, letter, documents))
+    else:
+        result["pedido"] = {"codigo": letter.paper_code, "numero": letter.number}
+        result["nota"] = "Oficios, numerales y respuestas: en el primer tramo (indice_pedido sin desde)."
+    relations = relations_by_document(ctx, letter)
+    budget = RESPONSE_BUDGET - size_of(result) - 2000
+    files, used = [], 0
+    for number, entry in enumerate(inventory[first - 1:], first):
+        record = inventory_record(number, entry, relations)
+        cost = size_of(record)
+        if files and (used + cost > budget or len(files) >= INVENTORY_PAGE):
+            break
+        if cost > budget:  # un solo registro no cabe: se entrega lo esencial y cómo obtener el resto
+            record = {key: record[key] for key in ("N", "ID_DOCUMENTO", "NOMBRE_ORIGINAL", "EXTENSION", "COMO_LEERLO")}
+            record["AVISO"] = "Registro recortado por su tamaño: use obtener_documento con este código para ver sus datos."
+            cost = size_of(record)
+        files.append(record)
+        used += cost
+    last = first + len(files) - 1
+    result["archivos"] = {
+        "total": len(inventory), "entregados_desde": first, "entregados_hasta": last,
+        "inventario_completo": last >= len(inventory),
+        "siguiente": {"herramienta": "indice_pedido", "desde": last + 1} if last < len(inventory) else None,
+        "lista": files}
+    result["como_usar"] = (
+        "Recorra TODO el inventario: mientras 'siguiente' no sea null, vuelva a llamar a indice_pedido con ese 'desde'. "
+        "Por cada numeral lea TEXTO_SOLICITADO y sus precisiones, revise ARCHIVOS_RELACIONADOS y también los archivos "
+        "SIN_VINCULAR_A_PUNTO que puedan responderlo, y ábralos con leer_paginas, leer_excel u obtener_documento aunque "
+        "TEXTO_EN_SADE diga 0 fragmentos. Un archivo recibido que no pueda abrir es «pendiente de verificación».")
+    return result
+
+
+def relations_by_document(ctx, letter):
     letters = cadena.chain_letters(ctx, letter)
-    by_document = {}
     relations = list(ctx.db.scalars(ctx.query(m.Evidence).where(
         m.Evidence.request_id.in_(select(m.Request.id).where(m.Request.audit_id == ctx.audit_id,
                                                             m.Request.letter_id.in_([entry.id for entry in letters]))),
         m.Evidence.state != "rechazada")))
     numerals = {item.id: item.numeral for item in ctx.db.scalars(ctx.query(m.Item).where(
         m.Item.id.in_([relation.item_id for relation in relations if relation.item_id])))}
+    result = {}
     for relation in relations:
-        by_document.setdefault(relation.document_id, []).append(
+        result.setdefault(relation.document_id, []).append(
             {"PUNTO": numerals.get(relation.item_id), "TIPO_RELACION": relation.relation_type,
              "ESTADO_VALIDACION": relation.state.upper()})
+    return result
+
+
+def inventory_record(number, entry, relations):
+    linked = relations.get(entry["document_id"], [])
+    return {"N": number, "ID_DOCUMENTO": entry["codigo"], "NOMBRE_ORIGINAL": entry["nombre"], "RUTA_ORIGINAL": entry["carpeta"],
+            "EXTENSION": extension(entry["nombre"]).lstrip(".") or None, "DOCUMENTO_DE_REMISION": entry["documento"],
+            "ORIGEN": entry["origen"], "FECHA_RECEPCION": entry["recibido"], "DESCRIPCION_BREVE": entry["descripcion"],
+            "RELACIONES": linked, "SIN_VINCULAR_A_PUNTO": not linked,
+            "TEXTO_EN_SADE": f"{entry['fragmentos']} fragmento(s), lectura {entry['lectura']}",
+            "COMO_LEERLO": access_kind(entry["nombre"])}
+
+
+def index_header(ctx, letter, documents):
+    view = evaluacion.evaluation_view(ctx, letter)
     answers = {}
     for entry in documents.values():
         if entry["origen"] == "entidad":
             answers.setdefault(entry["documento"], {"recibido": entry["recibido"], "archivos": 0})["archivos"] += 1
     received = list(ctx.db.scalars(ctx.query(m.Correspondence).where(m.Correspondence.paper_code.in_(list(answers)))))
-    page = max(1, int(args.get("pagina") or 1))
-    inventory = list(documents.values())
-    chunk = inventory[(page - 1) * INVENTORY_PAGE: page * INVENTORY_PAGE]
-    pages = max(1, -(-len(inventory) // INVENTORY_PAGE))
-    files = []
-    for entry in chunk:
-        files.append({
-            "ID_DOCUMENTO": entry["codigo"], "NOMBRE_ORIGINAL": entry["nombre"], "RUTA_ORIGINAL": entry["carpeta"],
-            "EXTENSION": extension(entry["nombre"]).lstrip(".") or None, "DOCUMENTO_DE_REMISION": entry["documento"],
-            "ORIGEN": entry["origen"], "FECHA_RECEPCION": entry["recibido"], "DESCRIPCION_BREVE": entry["descripcion"],
-            "RELACIONES": by_document.get(entry["document_id"], []),
-            "SIN_VINCULAR_A_PUNTO": not by_document.get(entry["document_id"]),
-            "TEXTO_EN_SADE": f"{entry['fragmentos']} fragmento(s), lectura {entry['lectura']}",
-            "COMO_LEERLO": access_kind(entry["nombre"])})
-    result = {"pedido": {"codigo": view["root"]["paper_code"], "numero": view["root"]["number"], "asunto": view["root"]["subject"]},
-              "oficios": [{"codigo": entry["paper_code"], "numero": entry["number"], "es_original": entry["root"],
-                           "archivo_principal": entry["paper_code"], "vence": entry["due"]} for entry in view["letters"]],
-              "numerales": [{"PUNTO": point["numeral"], "TEXTO_SOLICITADO": point["text"], "DESCRIPCION_BREVE": point["summary"],
-                             "PRECISIONES_DE_REITERATIVOS": [f"{step['paper_code']} punto {step['numeral']}: {step['text']}"
-                                                            for step in point["requested_in"] if step["text"]],
-                             "ARCHIVOS_RELACIONADOS": [{"ID_DOCUMENTO": entry["file_code"], "TIPO_RELACION": entry["relation_type"],
-                                                        "ESTADO_VALIDACION": (entry["state"] or "").upper()}
-                                                       for entry in point["received"]],
-                             "EVALUACION_VIGENTE": (point["assessment"] or {}).get("coverage")} for point in view["points"]],
-              "respuestas": [{"codigo": entry.paper_code, "documento": " ".join(filter(None, [entry.kind, entry.number])),
-                              "fecha": entry.issued.isoformat() if entry.issued else None, "asunto": entry.subject,
-                              "recibido": answers[entry.paper_code]["recibido"], "archivos": answers[entry.paper_code]["archivos"]}
-                             for entry in received],
-              "archivos": {"pagina": page, "paginas": pages, "total": len(inventory),
-                           "continua": f"Hay más archivos: pida indice_pedido con pagina={page + 1}" if page < pages
-                           else "Fin del inventario", "lista": files},
-              "como_usar": ("Por cada numeral: lea TEXTO_SOLICITADO y sus precisiones; revise ARCHIVOS_RELACIONADOS y también los "
-                            "archivos SIN_VINCULAR_A_PUNTO que puedan responderlo; ábralos con leer_paginas, leer_excel u "
-                            "obtener_documento aunque TEXTO_EN_SADE diga 0 fragmentos. Un archivo recibido que no pueda abrir es "
-                            "«pendiente de verificación».")}
-    return result
+    numerals = []
+    for point in view["points"]:
+        record = {"PUNTO": point["numeral"], "TEXTO_SOLICITADO": point["text"], "DESCRIPCION_BREVE": point["summary"],
+                  "PRECISIONES_DE_REITERATIVOS": [f"{step['paper_code']} punto {step['numeral']}: {step['text']}"
+                                                 for step in point["requested_in"] if step["text"]],
+                  "ARCHIVOS_RELACIONADOS": [{"ID_DOCUMENTO": entry["file_code"], "TIPO_RELACION": entry["relation_type"],
+                                             "ESTADO_VALIDACION": (entry["state"] or "").upper()} for entry in point["received"]],
+                  "EVALUACION_VIGENTE": (point["assessment"] or {}).get("coverage")}
+        if size_of(record) > RESPONSE_BUDGET // 4:  # texto anómalo: no se recorta en silencio
+            record["TEXTO_SOLICITADO"] = None
+            record["AVISO"] = ("El texto de este numeral es demasiado extenso para el índice: léalo en el oficio "
+                               f"{letter.paper_code} con leer_paginas.")
+        numerals.append(record)
+    return {"pedido": {"codigo": view["root"]["paper_code"], "numero": view["root"]["number"], "asunto": view["root"]["subject"]},
+            "oficios": [{"codigo": entry["paper_code"], "numero": entry["number"], "es_original": entry["root"],
+                         "archivo_principal": entry["paper_code"], "vence": entry["due"]} for entry in view["letters"]],
+            "numerales": numerals,
+            "respuestas": [{"codigo": entry.paper_code, "documento": " ".join(filter(None, [entry.kind, entry.number])),
+                            "fecha": entry.issued.isoformat() if entry.issued else None, "asunto": entry.subject,
+                            "recibido": answers[entry.paper_code]["recibido"], "archivos": answers[entry.paper_code]["archivos"]}
+                           for entry in received]}
+
+
+def number_arg(args, name, default):
+    value = args.get(name)
+    if value in (None, ""):
+        return default
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        raise Problem(f"«{name}» debe ser un número entero.") from None
+    if value < 1:
+        raise Problem(f"«{name}» debe ser 1 o mayor.")
+    return value
 
 
 # --- Original completo ----------------------------------------------------------------------------------------
@@ -237,11 +300,13 @@ def tool_original(ctx, session, letter, args, documents):
 
 # --- PDF y otros por páginas ---------------------------------------------------------------------------------
 def page_range(args, total, limit):
-    first = max(1, int(args.get("desde") or 1))
-    last = int(args.get("hasta") or first + limit - 1)
-    last = min(total, last, first + limit - 1)
+    first = number_arg(args, "desde", 1)
+    last = number_arg(args, "hasta", 0)
+    if last and last < first:
+        raise Problem(f"Rango de páginas invertido (desde={first}, hasta={last}): «desde» debe ser menor o igual que «hasta».")
     if first > total:
-        raise Problem(f"El documento tiene {total} página(s).")
+        raise Problem(f"El documento tiene {total} página(s): use desde entre 1 y {total}.")
+    last = min(total, last or total, first + limit - 1)
     return first, last
 
 
@@ -257,6 +322,19 @@ def stored_text(ctx, document_id, numbers):
     return result
 
 
+def long_text(entry, text, args, unit):
+    """Texto continuo (Word, .txt, .csv) por tramos de caracteres, sin cortar en silencio."""
+    start = number_arg(args, "desde_caracter", 1)
+    if start > max(1, len(text)):
+        raise Problem(f"El texto tiene {len(text)} caracteres: use desde_caracter entre 1 y {len(text)}.")
+    piece = text[start - 1:start - 1 + TEXT_BUDGET]
+    end = start - 1 + len(piece)
+    return {"codigo": entry["codigo"], "nombre": entry["nombre"], "unidad": unit, "caracteres_totales": len(text),
+            "entregado": {"desde_caracter": start, "hasta_caracter": end}, "texto": piece, "completo": end >= len(text),
+            "siguiente": {"herramienta": "leer_paginas", "codigo": entry["codigo"], "desde_caracter": end + 1}
+            if end < len(text) else None}
+
+
 def tool_pages(ctx, session, letter, args, documents):
     entry, path = pick(ctx, letter, args, documents)
     mode = str(args.get("modo") or "texto")
@@ -264,17 +342,18 @@ def tool_pages(ctx, session, letter, args, documents):
     if suffix in (".png", ".jpg", ".jpeg", ".gif", ".webp"):
         data = path.read_bytes()
         if len(data) > EMBED_BYTES:
-            raise Problem("La imagen es muy grande: use obtener_documento.")
+            raise Problem("La imagen supera 4 MB: use obtener_documento (enlace).")
         mime = {".png": "image/png", ".gif": "image/gif", ".webp": "image/webp"}.get(suffix, "image/jpeg")
-        return {"content": [{"type": "text", "text": f"{entry['codigo']} · {entry['nombre']} · imagen completa"},
+        header = {"codigo": entry["codigo"], "nombre": entry["nombre"], "entregado": "imagen completa", "completo": True,
+                  "siguiente": None}
+        return {"content": [{"type": "text", "text": json.dumps(header, ensure_ascii=False)},
                             {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": mime}], "isError": False}
     if suffix in (".txt", ".csv"):
-        text = path.read_text(encoding="utf-8", errors="replace")
-        return f"{entry['codigo']} · {entry['nombre']}\n\n{text[:120_000]}"
+        return long_text(entry, path.read_text(encoding="utf-8", errors="replace"), args, "texto")
     if suffix == ".docx":
         from .extraction import docx_parts
         lines = [f"[{anchor}] {text}" for text, anchor, _, _ in docx_parts(path) if text.strip()]
-        return f"{entry['codigo']} · {entry['nombre']}\n\n" + "\n".join(lines)[:120_000]
+        return long_text(entry, "\n".join(lines), args, "párrafos y tablas de Word")
     if suffix in EXCEL:
         raise Problem("Es un Excel: use leer_excel (hojas, rangos y búsqueda de celdas).")
     if suffix != ".pdf":
@@ -284,35 +363,72 @@ def tool_pages(ctx, session, letter, args, documents):
             raise Problem("El PDF está protegido con contraseña: pendiente de verificación.")
         total = len(pdf)
         if mode == "imagen":
-            first, last = page_range(args, total, MAX_IMAGE_PAGES)
-            dpi = min(150, max(72, int(args.get("resolucion") or 110)))
-            content = [{"type": "text", "text": (
-                f"{entry['codigo']} · {entry['nombre']} · páginas {first}–{last} de {total} como imagen ({dpi} ppp). "
-                "Lea el contenido de cada imagen y cite «página N»."
-                + (f" Para seguir: desde={last + 1}." if last < total else " Fin del documento."))}]
-            for number in range(first, last + 1):
-                pixmap = pdf[number - 1].get_pixmap(dpi=dpi)
-                content.append({"type": "text", "text": f"Página {number}:"})
-                content.append({"type": "image", "data": base64.b64encode(pixmap.tobytes("jpeg", jpg_quality=72)).decode(),
-                                "mimeType": "image/jpeg"})
-            return {"content": content, "isError": False}
+            return pdf_images(pdf, entry, args, total)
         first, last = page_range(args, total, MAX_TEXT_PAGES)
+        offset = number_arg(args, "desde_caracter", 1)
         ocr = stored_text(ctx, entry["document_id"], range(first, last + 1))
-        parts, scanned = [], []
+        pages, scanned, used, partial = [], [], 0, None
         for number in range(first, last + 1):
             text = pdf[number - 1].get_text().strip()
             if len(re.sub(r"\W", "", text)) >= DIGITAL_MIN:
-                parts.append(f"[Página {number} · texto digital]\n{text}")
+                record = {"pagina": number, "tipo": "texto digital", "texto": text}
             elif ocr.get(number):
-                parts.append(f"[Página {number} · texto OCR de SADE, puede tener errores]\n{ocr[number]}")
+                record = {"pagina": number, "tipo": "texto OCR de SADE (puede tener errores)", "texto": ocr[number]}
             else:
                 scanned.append(number)
-                parts.append(f"[Página {number} · sin texto digital: es una imagen o escaneo. Pídala con modo=imagen]"
-                             + (f"\n(texto mínimo: {text})" if text else ""))
-    header = (f"{entry['codigo']} · {entry['nombre']} · páginas {first}–{last} de {total}"
-              + (f" · para seguir: desde={last + 1}" if last < total else " · fin del documento")
-              + (f" · escaneadas sin texto: {', '.join(map(str, scanned))} (use modo=imagen)" if scanned else ""))
-    return header + "\n\n" + "\n\n".join(parts)
+                record = {"pagina": number, "tipo": "escaneada sin texto: pídala con modo=imagen", "texto": text or None}
+            if number == first and offset > 1:  # continuación de una página que no cupo entera
+                record["texto"] = (record["texto"] or "")[offset - 1:]
+                record["desde_caracter"] = offset
+            cost = size_of(record)
+            if pages and used + cost > TEXT_BUDGET:
+                break
+            if cost > TEXT_BUDGET:  # una sola página excede el límite: se entrega por tramos de caracteres
+                full = record["texto"]
+                room = max(200, TEXT_BUDGET - size_of({**record, "texto": ""}))  # siempre avanza
+                record["texto"] = full[:room]
+                start = record.get("desde_caracter", 1)
+                partial = {"pagina": number, "caracteres_de_la_pagina": start - 1 + len(full),
+                           "entregado_hasta_caracter": start - 1 + len(record["texto"])}
+                pages.append(record)
+                break
+            pages.append(record)
+            used += cost
+    delivered = pages[-1]["pagina"]
+    if partial:
+        following = {"herramienta": "leer_paginas", "codigo": entry["codigo"], "desde": delivered,
+                     "desde_caracter": partial["entregado_hasta_caracter"] + 1}
+    elif delivered < total:
+        following = {"herramienta": "leer_paginas", "codigo": entry["codigo"], "desde": delivered + 1}
+    else:
+        following = None
+    return {"codigo": entry["codigo"], "nombre": entry["nombre"], "total_paginas": total,
+            "entregado": {"desde": first, "hasta": delivered, "pagina_incompleta": partial},
+            "escaneadas_sin_texto": scanned, "documento_completo": following is None,
+            "siguiente": following, "paginas": pages,
+            "nota": "Las páginas escaneadas sin texto se leen con modo=imagen; cite «p. N»." if scanned else None}
+
+
+def pdf_images(pdf, entry, args, total):
+    first, last = page_range(args, total, MAX_IMAGE_PAGES)
+    dpi = min(150, max(72, number_arg(args, "resolucion", 110)))
+    images, used, shown = [], 0, first - 1
+    for number in range(first, last + 1):
+        data = base64.b64encode(pdf[number - 1].get_pixmap(dpi=dpi).tobytes("jpeg", jpg_quality=72)).decode()
+        if images and used + len(data) > IMAGE_BUDGET:
+            break
+        images.append((number, data))
+        used += len(data)
+        shown = number
+    following = {"herramienta": "leer_paginas", "codigo": entry["codigo"], "desde": shown + 1, "modo": "imagen"} if shown < total else None
+    header = {"codigo": entry["codigo"], "nombre": entry["nombre"], "total_paginas": total, "resolucion_ppp": dpi,
+              "entregado": {"desde": first, "hasta": shown}, "documento_completo": following is None, "siguiente": following,
+              "nota": "Lea cada imagen y cite «p. N». Si una página no se lee bien, pídala sola con resolucion=150."}
+    content = [{"type": "text", "text": json.dumps(header, ensure_ascii=False)}]
+    for number, data in images:
+        content.append({"type": "text", "text": f"Página {number}:"})
+        content.append({"type": "image", "data": data, "mimeType": "image/jpeg"})
+    return {"content": content, "isError": False}
 
 
 # --- Excel ----------------------------------------------------------------------------------------------------
@@ -327,11 +443,15 @@ def open_book(path):
                       "pruebe con obtener_documento.") from None
 
 
+def sheet_info(sheet):
+    return {"hoja": sheet.title, "dimension": sheet.calculate_dimension() if sheet.max_row else "vacía",
+            "filas": sheet.max_row, "columnas": sheet.max_column}
+
+
 def sheets(path):
     book = open_book(path)
     try:
-        return [{"hoja": sheet.title, "dimension": sheet.calculate_dimension() if sheet.max_row else "vacía",
-                 "filas": sheet.max_row, "columnas": sheet.max_column} for sheet in book.worksheets]
+        return [sheet_info(sheet) for sheet in book.worksheets]
     finally:
         book.close()
 
@@ -342,6 +462,18 @@ def shown_value(value):
     return value
 
 
+def bounds(area):
+    """(col_ini, fila_ini, col_fin, fila_fin) de un rango; None en los extremos abiertos («A:Z», «5:9»)."""
+    try:
+        return range_boundaries(area.upper().replace("$", ""))
+    except (ValueError, TypeError):
+        raise Problem("Rango no válido: use la forma A1:H40 (también A:Z o 5:40).") from None
+
+
+def col_name(column):
+    return get_column_letter(column)
+
+
 def tool_excel(ctx, session, letter, args, documents):
     entry, path = pick(ctx, letter, args, documents)
     if extension(entry["nombre"]) not in EXCEL:
@@ -349,47 +481,131 @@ def tool_excel(ctx, session, letter, args, documents):
                       (" (los .xls antiguos solo con obtener_documento)." if extension(entry["nombre"]) == ".xls" else "."))
     book = open_book(path)
     try:
-        wanted, area, query = str(args.get("hoja") or "").strip(), str(args.get("rango") or "").strip(), str(args.get("buscar") or "").strip()
+        wanted, area = str(args.get("hoja") or "").strip(), str(args.get("rango") or "").strip()
+        query = str(args.get("buscar") or "").strip()
+        if wanted and wanted not in book.sheetnames:
+            raise Problem(f"La hoja «{wanted}» no existe. Hojas: {', '.join(book.sheetnames)}.")
+        if area and not wanted:
+            raise Problem("Indique la hoja del rango (hoja=<nombre>).")
         if query:
-            found, needle = [], query.lower()
-            for sheet in book.worksheets:
-                if wanted and sheet.title != wanted:
-                    continue
-                for row in sheet.iter_rows(max_col=min(sheet.max_column or 1, 200)):
-                    for cell in row:
-                        if cell.value is not None and needle in str(cell.value).lower():
-                            found.append({"hoja": sheet.title, "celda": cell.coordinate, "valor": shown_value(cell.value)})
-                            if len(found) >= 200:
-                                break
-            return {"codigo": entry["codigo"], "buscar": query, "encontradas": found or "Sin coincidencias"}
+            return excel_search(book, entry, query, wanted, area)
         if not wanted:
             return {"codigo": entry["codigo"], "nombre": entry["nombre"],
-                    "hojas": [{"hoja": sheet.title, "dimension": sheet.calculate_dimension() if sheet.max_row else "vacía",
-                               "filas": sheet.max_row, "columnas": sheet.max_column} for sheet in book.worksheets],
+                    "hojas": [sheet_info(sheet) for sheet in book.worksheets],
                     "siguiente_paso": "Lea con hoja=<nombre> y rango (p. ej. A1:H40), o busque con buscar=<texto>."}
-        if wanted not in book.sheetnames:
-            raise Problem(f"La hoja «{wanted}» no existe. Hojas: {', '.join(book.sheetnames)}.")
-        sheet = book[wanted]
-        if area:
-            try:
-                min_col, min_row, max_col, max_row = range_boundaries(area.upper())
-            except ValueError:
-                raise Problem("Rango no válido: use la forma A1:H40.") from None
-        else:
-            min_col, min_row, max_col, max_row = 1, 1, min(sheet.max_column or 1, 30), min(sheet.max_row or 1, 60)
-        max_col = max_col or sheet.max_column or 1
-        max_row = max_row or sheet.max_row or 1
-        if (max_col - min_col + 1) * (max_row - min_row + 1) > MAX_CELLS:
-            max_row = min_row + max(1, MAX_CELLS // (max_col - min_col + 1)) - 1
-        rows = []
-        for row in sheet.iter_rows(min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col):
-            cells = {cell.coordinate: shown_value(cell.value) for cell in row if cell.value is not None}
-            if cells:
-                rows.append(cells)
-        read = f"{get_column_letter(min_col)}{min_row}:{get_column_letter(max_col)}{max_row}"
-        more = (sheet.max_row or 0) > max_row
-        return {"codigo": entry["codigo"], "hoja": wanted, "rango_leido": read, "dimension_hoja": sheet.calculate_dimension(),
-                "celdas_por_fila": rows or "Rango vacío",
-                "continua": f"Hay más filas: pida rango desde la fila {max_row + 1}" if more else "Fin de la hoja"}
+        return excel_range(book[wanted], entry, area)
     finally:
         book.close()
+
+
+def excel_range(sheet, entry, area):
+    if area:
+        min_col, min_row, max_col, max_row = bounds(area)
+        min_col, min_row = min_col or 1, min_row or 1
+    else:
+        min_col, min_row, max_col, max_row = 1, 1, None, None
+    max_row = max_row or sheet.max_row or min_row
+    if max_row < min_row or (max_col and max_col < min_col):
+        raise Problem("Rango invertido: la celda inicial debe estar arriba y a la izquierda de la final.")
+    rows, used, cells, last_row, split, exhausted = [], 0, 0, min_row - 1, None, False
+    for row in sheet.iter_rows(min_row=min_row, max_row=max_row, min_col=min_col, max_col=max_col):
+        values = {cell.coordinate: shown_value(cell.value) for cell in row if getattr(cell, "value", None) is not None}
+        number = next((cell.row for cell in row if getattr(cell, "row", None)), last_row + 1)
+        cost = size_of(values)
+        if rows and (used + cost > TEXT_BUDGET or cells + len(values) > MAX_CELLS):
+            break
+        if cost > TEXT_BUDGET or len(values) > MAX_CELLS:  # una sola fila no cabe: se entrega por tramos de columnas
+            kept, size = {}, 0
+            for coordinate, value in values.items():
+                piece = size_of({coordinate: value})
+                if kept and (size + piece > TEXT_BUDGET or len(kept) >= MAX_CELLS):
+                    break
+                kept[coordinate] = value if piece <= TEXT_BUDGET else f"[celda de {len(str(value))} caracteres: use obtener_documento]"
+                size += piece
+            next_col = range_boundaries(list(kept)[-1])[0] + 1
+            split = {"fila": number, "columnas_entregadas_hasta": col_name(next_col - 1)}
+            rows.append(kept)
+            last_row = number
+            break
+        if values:
+            rows.append(values)
+        used += cost
+        cells += len(values)
+        last_row = number
+    else:
+        exhausted = True  # se recorrió todo lo que existe en el rango (la hoja puede terminar antes de max_row)
+    end_col = max_col or sheet.max_column or min_col
+    if split:
+        following = {"herramienta": "leer_excel", "codigo": entry["codigo"], "hoja": sheet.title,
+                     "rango": f"{col_name(next_col)}{last_row}:{col_name(end_col)}{last_row}",
+                     "despues": f"luego rango {col_name(min_col)}{last_row + 1}:{col_name(end_col)}{max_row}" if last_row < max_row else None}
+    elif last_row < max_row and not exhausted:
+        following = {"herramienta": "leer_excel", "codigo": entry["codigo"], "hoja": sheet.title,
+                     "rango": f"{col_name(min_col)}{last_row + 1}:{col_name(end_col)}{max_row}"}
+    else:
+        following = None
+    return {"codigo": entry["codigo"], "hoja": sheet.title, "rango_pedido": area or "hoja completa",
+            "rango_entregado": f"{col_name(min_col)}{min_row}:{col_name(end_col)}{max(last_row, min_row)}",
+            "fila_incompleta": split, "dimension_hoja": sheet.calculate_dimension(),
+            "rango_completo": following is None, "siguiente": following,
+            "celdas_por_fila": rows or "Rango vacío"}
+
+
+def excel_search(book, entry, query, wanted, area):
+    """Busca en TODAS las columnas de la hoja o del rango; si corta por límite, dice dónde y cómo seguir."""
+    needle = query.lower()
+    targets = [book[wanted]] if wanted else book.worksheets
+    if area:
+        min_col, min_row, max_col, max_row = bounds(area)
+        min_col, min_row = min_col or 1, min_row or 1
+    else:
+        min_col, min_row, max_col, max_row = 1, 1, None, None
+    found, examined, scanned, used, stop = [], 0, [], 0, None
+    for index, sheet in enumerate(targets):
+        last_row = (min_row if area else 1) - 1
+        start = min_row if area else 1
+        end = max_row if area else None
+        for row in sheet.iter_rows(min_row=start, max_row=end, min_col=min_col if area else 1, max_col=max_col if area else None):
+            for cell in row:
+                value = getattr(cell, "value", None)
+                if value is None:
+                    continue
+                examined += 1
+                if needle in str(value).lower():
+                    shown = shown_value(value)
+                    if isinstance(shown, str) and len(shown) > 500:
+                        shown = shown[:500] + f"… [{len(str(value))} caracteres: lea la celda con rango]"
+                    record = {"hoja": sheet.title, "celda": cell.coordinate, "valor": shown}
+                    found.append(record)
+                    used += size_of(record)
+            row_number = next((cell.row for cell in row if getattr(cell, "row", None)), last_row + 1)
+            last_row = row_number
+            if len(found) >= MAX_MATCHES or examined >= MAX_SEARCH_CELLS or used > TEXT_BUDGET:
+                stop = (index, sheet, row_number)
+                break
+        if stop:
+            break
+        scanned.append({"hoja": sheet.title, "completa": True, "examinado": (
+            f"{col_name(min_col if area else 1)}{start}:{col_name(max_col) if area and max_col else 'XFD'}{end or sheet.max_row or start}")})
+    following = None
+    if stop:
+        index, sheet, row_number = stop
+        col_a, col_b = (min_col, max_col) if area else (1, None)
+        sheet_end = (max_row if area else None) or sheet.max_row or row_number
+        scanned.append({"hoja": sheet.title, "examinado": f"{col_name(col_a)}{min_row if area else 1}:"
+                        f"{col_name(col_b) if col_b else 'XFD'}{row_number}", "completa": row_number >= sheet_end})
+        pending = [] if wanted else [other.title for other in targets[index + 1:]]
+        if row_number < sheet_end:
+            following = {"herramienta": "leer_excel", "codigo": entry["codigo"], "buscar": query, "hoja": sheet.title,
+                         "rango": f"{col_name(col_a)}{row_number + 1}:{col_name(col_b or 16384)}{sheet_end}",
+                         "hojas_sin_examinar": pending}
+        elif pending:
+            following = {"herramienta": "leer_excel", "codigo": entry["codigo"], "buscar": query,
+                         "hojas_sin_examinar": pending, "como": "busque en cada hoja pendiente con hoja=<nombre>"}
+    complete = following is None
+    return {"codigo": entry["codigo"], "buscar": query, "ambito": (f"hoja «{wanted}»" if wanted else "todas las hojas")
+            + (f", rango {area}" if area else ", todas las columnas y filas"),
+            "examinado": scanned, "celdas_con_valor_examinadas": examined, "busqueda_completa": complete,
+            "siguiente": following,
+            "encontradas": found if found else ("Sin coincidencias" if complete else
+                                                 "Sin coincidencias hasta aquí: la búsqueda no terminó; siga con 'siguiente'")}

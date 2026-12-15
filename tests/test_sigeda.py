@@ -1147,7 +1147,7 @@ def test_point_evaluation_with_external_ai(context):
     assert "Remitir el PIA" in tool("listar_puntos", {"pedido": original["letter"]["number"]})["content"][0]["text"]
     pedido = {"pedido": code}
     listed = tool("listar_documentos", pedido)["content"][0]["text"]
-    assert annex_code in listed and "Presupuesto/pia.pdf" in listed
+    assert annex_code in listed and "Presupuesto/pia.pdf" in listed and json.loads(listed)["siguiente"] is None
     read = tool("leer_documento", {**pedido, "codigo": annex_code})["content"][0]["text"]
     assert "apertura PIA 2025" in read
     assert "apertura" in tool("buscar_texto", {**pedido, "consulta": "apertura"})["content"][0]["text"]
@@ -1155,6 +1155,12 @@ def test_point_evaluation_with_external_ai(context):
     proposed = tool("proponer_evaluacion", {**pedido, "punto": "1", "completitud": "parcial", "que_falta": "Falta el PIM 2025.",
                                             "sustento": [{"codigo": annex_code, "paginas": "1"}], "razonamiento": "Solo trae el PIA."})
     assert not proposed["isError"]
+    # El sustento solo admite códigos del inventario del pedido (aunque no estén vinculados al numeral)
+    wrong = tool("proponer_evaluacion", {**pedido, "punto": "2", "completitud": "parcial", "que_falta": "x", "razonamiento": "",
+                                         "sustento": [{"codigo": annex_code, "paginas": "1"}, {"codigo": "C2.9.9.9", "paginas": "2"}]})
+    assert wrong["isError"] and "C2.9.9.9" in wrong["content"][0]["text"] and "no se guardó" in wrong["content"][0]["text"]
+    assert not any(point["proposals"] for point in user.call("GET", f"{base}/correspondence/{letter_id}/evaluation")["points"]
+                   if point["numeral"] == "2")
     assert tool("proponer_evaluacion", {**pedido, "punto": "9", "completitud": "parcial", "que_falta": "", "sustento": [],
                                         "razonamiento": ""})["isError"]
     # Otra dirección o una clave alterada no entra
@@ -1195,9 +1201,10 @@ def test_point_evaluation_with_external_ai(context):
         assert any(name.startswith(f"DOCUMENTOS/{annex_code}") and name.endswith(".texto.txt") for name in names)
         assert "Remitir el POI 2025." in archive.read("MATRIZ.csv").decode("utf-8-sig")
     pasted = "Resultado:\n```json\n" + '[{"punto": "2", "completitud": "sin_evidencia", "que_falta": "No remitió el POI.", "sustento": []},' \
-             ' {"punto": "7", "completitud": "completa"}]\n```'
+             ' {"punto": "7", "completitud": "completa"},' \
+             ' {"punto": "1", "completitud": "parcial", "sustento": [{"codigo": "C2.9.9.9", "paginas": "1"}]}]\n```'
     imported = user.call("POST", f"{base}/correspondence/{letter_id}/evaluation/import", json={"text": pasted})
-    assert imported["created"] == 1 and "7" in imported["problems"][0]
+    assert imported["created"] == 1 and "7" in imported["problems"][0] and "C2.9.9.9" in imported["problems"][1]
     user.call("POST", f"{base}/correspondence/{letter_id}/evaluation/import", 422, json={"text": "sin tabla"})
     pending = user.call("GET", f"{base}/correspondence/{letter_id}/evaluation")
     pasted_proposal = next(point for point in pending["points"] if point["numeral"] == "2")["proposals"][0]
@@ -1395,27 +1402,95 @@ def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
     index = data(call("indice_pedido", pedido=pedido))
     seventh = next(point for point in index["numerales"] if point["PUNTO"] == "7")
     assert "OEI" in seventh["TEXTO_SOLICITADO"] and seventh["ARCHIVOS_RELACIONADOS"][0]["ESTADO_VALIDACION"] == "CONFIRMADA"
+    assert index["archivos"]["total"] == 6 and index["archivos"]["inventario_completo"] and index["archivos"]["siguiente"] is None
     files = {entry["NOMBRE_ORIGINAL"]: entry for entry in index["archivos"]["lista"]}
-    assert index["archivos"]["total"] == 6 and len(index["respuestas"]) == 1
+    assert len(index["respuestas"]) == 1
     assert all(entry["TEXTO_EN_SADE"].startswith("0 fragmento") for entry in files.values())
     excel, scan = files["POI_2024_articulacion.xlsx"]["ID_DOCUMENTO"], files["Mapa_de_procesos_escaneado.pdf"]
     assert scan["SIN_VINCULAR_A_PUNTO"] and files["POI_2024_articulacion.xlsx"]["RELACIONES"][0]["PUNTO"] == "7"
+    oficio = files[next(name for name in files if name.startswith("Oficio 900"))]["ID_DOCUMENTO"]
 
-    # Excel pendiente de indexación: hojas, búsqueda con coordenadas y rango
+    # Excel pendiente de indexación: hojas, búsqueda en TODAS las columnas (JQ4 está más allá de la 200) y rango
     assert "POI 2024" in [sheet["hoja"] for sheet in data(call("leer_excel", pedido=pedido, codigo=excel))["hojas"]]
-    found = data(call("leer_excel", pedido=pedido, codigo=excel, buscar="Código"))["encontradas"]
-    assert {(cell["hoja"], cell["celda"]) for cell in found} >= {("POI 2024", "A4"), ("POI 2024", "C4"), ("POI 2024", "E4")}
-    rows = data(call("leer_excel", pedido=pedido, codigo=excel, hoja="POI 2024", rango="A4:I11"))["celdas_por_fila"]
-    assert rows[1]["E5"] == "AOI00012345" and "I7" not in rows[3]  # una AOI sin presupuesto
+    found = data(call("leer_excel", pedido=pedido, codigo=excel, buscar="Código"))
+    assert found["busqueda_completa"] and found["siguiente"] is None
+    assert {(cell["hoja"], cell["celda"]) for cell in found["encontradas"]} >= {("POI 2024", "A4"), ("POI 2024", "C4"), ("POI 2024", "E4")}
+    far = data(call("leer_excel", pedido=pedido, codigo=excel, buscar="Activo AO"))
+    assert [cell["celda"] for cell in far["encontradas"]] == ["JQ4"] and far["busqueda_completa"]
+    nothing = data(call("leer_excel", pedido=pedido, codigo=excel, buscar="no existe en el libro"))
+    assert nothing["encontradas"] == "Sin coincidencias" and nothing["busqueda_completa"]
+    window = data(call("leer_excel", pedido=pedido, codigo=excel, hoja="POI 2024", rango="A4:I11"))
+    rows = window["celdas_por_fila"]
+    assert rows[1]["E5"] == "AOI00012345" and "I7" not in rows[3] and window["rango_completo"]  # una AOI sin presupuesto
+    assert call("leer_excel", pedido=pedido, codigo=excel, hoja="POI 2024", rango="E11:A4")["isError"]
 
-    # PDF escaneado: sin texto digital en la p. 3; se entrega como imagen
-    text_pages = call("leer_paginas", pedido=pedido, codigo=scan["ID_DOCUMENTO"], desde=3, hasta=3)["content"][0]["text"]
-    assert "sin texto digital" in text_pages
+    # PDF escaneado: sin texto digital en la p. 3; se entrega como imagen. Rangos invertidos se rechazan.
+    pages = data(call("leer_paginas", pedido=pedido, codigo=scan["ID_DOCUMENTO"], desde=3, hasta=3))
+    assert pages["escaneadas_sin_texto"] == [3] and pages["siguiente"] == {"herramienta": "leer_paginas",
+                                                                            "codigo": scan["ID_DOCUMENTO"], "desde": 4}
     images = call("leer_paginas", pedido=pedido, codigo=scan["ID_DOCUMENTO"], desde=3, hasta=3, modo="imagen")["content"]
     picture = next(part for part in images if part["type"] == "image")
     assert picture["mimeType"] == "image/jpeg" and base64.b64decode(picture["data"])[:2] == b"\xff\xd8"
-    oficio = files[next(name for name in files if name.startswith("Oficio 900"))]["ID_DOCUMENTO"]
-    assert "7. Plan Operativo Institucional" in call("leer_paginas", pedido=pedido, codigo=oficio)["content"][0]["text"]
+    assert json.loads(images[0]["text"])["entregado"] == {"desde": 3, "hasta": 3}
+    reversed_range = call("leer_paginas", pedido=pedido, codigo=scan["ID_DOCUMENTO"], desde=4, hasta=2)
+    assert reversed_range["isError"] and "invertido" in reversed_range["content"][0]["text"]
+    letter_text = data(call("leer_paginas", pedido=pedido, codigo=oficio))
+    full_letter = letter_text["paginas"][0]["texto"]
+    assert "7. Plan Operativo Institucional" in full_letter and letter_text["documento_completo"]
+
+    # Límites aplicados ANTES de serializar: siempre JSON válido, con registros enteros y cómo continuar
+    from sigeda import mcp_archivos, mcp_server
+    monkeypatch.setattr(mcp_archivos, "TEXT_BUDGET", 400)
+    monkeypatch.setattr(mcp_archivos, "RESPONSE_BUDGET", 9000)
+    pieces, step = [], {"desde": 1}
+    for _ in range(60):  # cada tramo avanza; nunca un bucle sin fin
+        if not step:
+            break
+        part = data(call("leer_paginas", pedido=pedido, codigo=oficio, **{k: v for k, v in step.items() if k in ("desde", "desde_caracter")}))
+        pieces.append(part["paginas"][0]["texto"])
+        step = part["siguiente"]
+    else:
+        raise AssertionError(f"La continuación no terminó: {step}")
+    assert len(pieces) > 1 and "".join(pieces) == full_letter  # la página que no cabe llega por tramos, sin perder texto
+    codes, step = [], {"desde": 1}
+    for _ in range(60):  # cada tramo avanza; nunca un bucle sin fin
+        if not step:
+            break
+        part = data(call("indice_pedido", pedido=pedido, desde=step["desde"]))
+        codes += [entry["ID_DOCUMENTO"] for entry in part["archivos"]["lista"]]
+        step = part["archivos"]["siguiente"]
+    else:
+        raise AssertionError(f"La continuación no terminó: {step}")
+    assert len(codes) == 6 == len(set(codes))
+    cells, step = {}, {"rango": "A1:I12"}
+    for _ in range(60):  # cada tramo avanza; nunca un bucle sin fin
+        if not step:
+            break
+        part = data(call("leer_excel", pedido=pedido, codigo=excel, hoja="POI 2024", rango=step["rango"]))
+        for row in part["celdas_por_fila"] if isinstance(part["celdas_por_fila"], list) else []:
+            cells.update(row)
+        step = part["siguiente"]
+    else:
+        raise AssertionError(f"La continuación no terminó: {step}")
+    assert cells["E5"] == "AOI00012345" and cells["E11"] == "AOI00012362" and "I7" not in cells
+    monkeypatch.setattr(mcp_archivos, "MAX_MATCHES", 2)
+    first = data(call("leer_excel", pedido=pedido, codigo=excel, hoja="POI 2024", buscar="AOI"))
+    assert not first["busqueda_completa"] and first["siguiente"]["rango"].startswith("A")
+    assert isinstance(first["encontradas"], list) and first["encontradas"]
+    seen, step = {cell["celda"] for cell in first["encontradas"]}, first["siguiente"]
+    for _ in range(60):
+        if not step:
+            break
+        part = data(call("leer_excel", pedido=pedido, codigo=excel, hoja="POI 2024", buscar="AOI", rango=step["rango"]))
+        seen |= {cell["celda"] for cell in part["encontradas"]} if isinstance(part["encontradas"], list) else set()
+        step = part["siguiente"]
+    else:
+        raise AssertionError("La búsqueda no terminó")
+    assert part["busqueda_completa"] and {"E5", "E11"} <= seen
+    huge = mcp_server.text_result({"x": "a" * (mcp_server.MAX_RESPONSE + 10)})
+    assert huge["isError"] and "No se entregó nada recortado" in huge["content"][0]["text"]
+    monkeypatch.undo()
+    monkeypatch.setenv("SIGEDA_MCP_URL", "https://sade.prueba")
 
     # Original: incrustado y con enlace individual que se anula al pausar la conexión
     original = call("obtener_documento", pedido=pedido, codigo=excel)["content"]
@@ -1427,5 +1502,15 @@ def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
     assert downloaded.status_code == 200 and downloaded.content == base64.b64decode(blob)
     assert mcp.get(path[:-3] + "xyz").status_code == 404
     assert call("leer_excel", pedido=pedido, codigo="C9.9.9")["isError"]
+
+    # Sustento: solo códigos del inventario; un archivo sin vincular al numeral sí vale
+    bad = call("proponer_evaluacion", pedido=pedido, punto="7", completitud="parcial", que_falta="x", razonamiento="",
+               sustento=[{"codigo": "C2.9.9.99", "paginas": "1"}])
+    assert bad["isError"] and "C2.9.9.99" in bad["content"][0]["text"]
+    good = call("proponer_evaluacion", pedido=pedido, punto="8", completitud="parcial", que_falta="Falta la resolución.",
+                razonamiento="", sustento=[{"codigo": scan["ID_DOCUMENTO"].lower(), "paginas": "3"}])
+    assert not good["isError"]
+    pending = {point["punto"]: point["propuestas_pendientes"] for point in data(call("listar_puntos", pedido=pedido))["puntos"]}
+    assert pending["7"] == 0 and pending["8"] == 1
     admin.call("POST", f"{demo_base}/ai-access/pause", json={"paused": True})
     assert mcp.get(path).status_code == 404
