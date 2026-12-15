@@ -35,6 +35,10 @@ Cómo localizar la información necesaria para responder una pregunta de auditor
    ESTADO_VALIDACION indica si la relación fue confirmada por la comisión o solo importada/propuesta.
 3. DOCUMENTOS: con el ID_DOCUMENTO obtenga RUTA_ORGANIZADA, que es la ruta del archivo dentro de este expediente.
    Lea únicamente esos archivos. ESTADO HISTORICO indica que el original aún no está en el expediente.
+   PUNTOS reúne lo anterior por numeral: una fila por punto de cada pedido (oficio original y reiterativos) con lo
+   pedido, el plazo, las respuestas, los archivos relacionados con el punto, los del pedido aún sin relacionar y los
+   relacionados con otros puntos. Para evaluar un punto revise todos sus relacionados, luego los sin relacionar y,
+   si pueden atenderlo, los de otros puntos.
 4. CORRESPONDENCIA: relación completa de códigos C1 (emitidos) y C2 (recibidos) y sus archivos. RELACIONADO_CON indica
    a qué documento responde cada uno y, entre paréntesis, si lo reitera, le amplía el plazo o lo cita como antecedente.
 
@@ -228,11 +232,60 @@ def index_sheets(ctx, layout=None):
             letter.legacy_paper_code if letter.legacy_paper_code != letter.paper_code else None])
     order = ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS"]
     result = [(name, columns[name], sheets[name]) for name in order]
+    result.append(("PUNTOS", POINT_HEADERS, point_rows(ctx, layout)))
     result.append(("CORRESPONDENCIA", ["CODIGO", "TIPO", "PARTE", "CLASE_DOCUMENTO", "NUMERO", "FECHA", "ENTIDAD", "ASUNTO",
                                        "RELACIONADO_CON", "ARCHIVOS", "CARPETA", "CODIGO_ORIGINAL"], correspondence))
     result.append(("LEEME", ["GUIA"], [[line] for line in README.splitlines()]
                    + [[f"Auditoría {layout.audit.code} · {layout.audit.entity} · Etapa: {m.STAGE_LABELS[layout.audit.stage]}"]]))
     return result
+
+
+POINT_HEADERS = ["ID_PEDIDO", "NUMERO_OFICIO", "FECHA_OFICIO", "REITERATIVOS", "PUNTO", "TEXTO_SOLICITADO",
+                 "PEDIDO_TAMBIEN_EN", "PLAZO_QUE_RIGE", "RESPUESTAS", "ARCHIVOS_RELACIONADOS", "ARCHIVOS_SIN_RELACIONAR",
+                 "ARCHIVOS_DE_OTROS_PUNTOS", "EVALUACION_VIGENTE", "QUE_FALTA", "CONSULTA_MCP"]
+CELL_LIMIT = 32_000  # Excel admite 32 767 caracteres por celda
+
+
+def cell(values, separator="; "):
+    text = separator.join(values)
+    if len(text) <= CELL_LIMIT:
+        return text or None
+    return text[:CELL_LIMIT].rsplit(separator, 1)[0] + f"{separator}… (lista completa con indice_punto)"
+
+
+def point_rows(ctx, layout):
+    """Una fila por numeral de cada pedido: lo pedido y los archivos que debe revisar la IA, por grupo."""
+    from . import cadena, evaluacion, mcp_archivos
+
+    rows = []
+    with_points = {request.letter_id for request in layout.requests.values()}
+    roots = [letter for letter in sorted(layout.letters.values(), key=lambda letter: code_sort_key(letter.paper_code))
+             if letter.direction == "emitida" and letter.id in with_points and not cadena.reiterated_letters(ctx, letter.id)]
+    for root in roots:
+        view = evaluacion.evaluation_view(ctx, root)
+        documents = {entry["codigo"]: entry for entry in evaluacion.chain_documents(ctx, cadena.chain_letters(ctx, root))}
+        answers = sorted({entry["documento"] for entry in documents.values() if entry["origen"] == "entidad"}, key=code_sort_key)
+        for point in view["points"]:
+            grouped = mcp_archivos.point_groups(view, point, documents)
+            related = []
+            for entry, extra in grouped["RELACIONADO_AL_PUNTO"]:
+                relation = extra["RELACION_CON_ESTE_PUNTO"][0]
+                related.append(f"{entry['codigo']} ({relation['TIPO_RELACION'] or 'SIN TIPO'}, {relation['ESTADO_VALIDACION']})")
+            assessment = point["assessment"] or {}
+            rows.append([
+                root.paper_code, root.number, iso(root.issued),
+                ", ".join(entry["paper_code"] for entry in view["letters"] if not entry["root"]) or None,
+                point["numeral"], point["text"],
+                cell([f"{step['paper_code']} punto {step['numeral']}: {step['text']}"
+                      for step in point["requested_in"] if step["item_id"] != point["id"]], "\n"),
+                point["due"] if isinstance(point["due"], str) else iso(point["due"]),
+                ", ".join(answers) or None, cell(related),
+                cell([entry["codigo"] for entry, _ in grouped["SIN_RELACIONAR"]]),
+                cell([f"{entry['codigo']} (punto {', '.join(extra['RELACIONADO_CON_PUNTOS'])})"
+                      for entry, extra in grouped["RELACIONADO_A_OTRO_PUNTO"]]),
+                assessment.get("coverage"), assessment.get("missing") or None,
+                f"indice_punto pedido={root.paper_code} punto={point['numeral']}"])
+    return rows
 
 
 PARTS_README = (

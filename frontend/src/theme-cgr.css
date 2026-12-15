@@ -447,3 +447,4 @@ ol.steps li { display: list-item; }
 .correction-list li { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 12px 16px;
   border-left: 3px solid #e9a23b; background: #fffaf0; border-radius: 6px; }
 .correction-list li p { margin: 4px 0 0; }
+.prompt-text { width: 100%; line-height: 1.5; font-family: inherit; }

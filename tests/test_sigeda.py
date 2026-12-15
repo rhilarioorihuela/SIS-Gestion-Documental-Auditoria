@@ -126,7 +126,7 @@ def test_imports(context):
             assert imported["P01"]["imported_count"] == 1 and imported["P02"]["legacy_status"] == "SIN-RESPUESTA"
             book = load_workbook(BytesIO(user.call("GET", f"{base}/exports/indice", raw=True)), read_only=True)
             assert book.sheetnames == ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS",
-                                       "CORRESPONDENCIA", "LEEME"]
+                                       "PUNTOS", "CORRESPONDENCIA", "LEEME"]
     # Una versión modificada del índice solo incorpora códigos nuevos.
     changed = files / "indice-v2.xlsx"
     book = load_workbook(files / "indice-sintetico.xlsx")
@@ -1409,6 +1409,28 @@ def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
     excel, scan = files["POI_2024_articulacion.xlsx"]["ID_DOCUMENTO"], files["Mapa_de_procesos_escaneado.pdf"]
     assert scan["SIN_VINCULAR_A_PUNTO"] and files["POI_2024_articulacion.xlsx"]["RELACIONES"][0]["PUNTO"] == "7"
     oficio = files[next(name for name in files if name.startswith("Oficio 900"))]["ID_DOCUMENTO"]
+
+    # Un chat por punto: índice del numeral 7 con el oficio, lo pedido y los archivos por grupo (relacionados primero)
+    assert "indice_punto" in names
+    by_point = data(call("indice_punto", pedido=pedido, punto="7"))
+    assert "OEI" in by_point["numeral"]["TEXTO_SOLICITADO"] and by_point["pedido"]["codigo"] == pedido
+    groups = {entry["grupo"]: entry["archivos"] for entry in by_point["grupos"]}
+    assert groups == {"OFICIO_DEL_PEDIDO": 1, "RELACIONADO_AL_PUNTO": 1, "SIN_RELACIONAR": 3, "RELACIONADO_A_OTRO_PUNTO": 1}
+    listed = by_point["archivos"]["lista"]
+    assert by_point["archivos"]["siguiente"] is None and len(listed) == 6
+    assert [entry["GRUPO"] for entry in listed][:2] == ["OFICIO_DEL_PEDIDO", "RELACIONADO_AL_PUNTO"]
+    assert listed[1]["ID_DOCUMENTO"] == excel and listed[1]["RELACION_CON_ESTE_PUNTO"][0]["ESTADO_VALIDACION"] == "CONFIRMADA"
+    assert listed[-1]["GRUPO"] == "RELACIONADO_A_OTRO_PUNTO" and listed[-1]["RELACIONADO_CON_PUNTOS"] == ["2"]
+    assert scan["ID_DOCUMENTO"] in {entry["ID_DOCUMENTO"] for entry in listed if entry["GRUPO"] == "SIN_RELACIONAR"}
+    assert call("indice_punto", pedido=pedido, punto="99")["isError"]
+    # La hoja PUNTOS del Excel índice tiene la misma clasificación
+    book = load_workbook(BytesIO(admin.call("GET", f"{demo_base}/exports/indice", raw=True)), read_only=True)
+    sheet = list(book["PUNTOS"].iter_rows(values_only=True))
+    header, seventh_row = sheet[0], next(row for row in sheet[1:] if row[4] == "7")
+    row7 = dict(zip(header, seventh_row, strict=True))
+    assert row7["ID_PEDIDO"] == pedido and row7["ARCHIVOS_RELACIONADOS"].startswith(f"{excel} (")
+    assert scan["ID_DOCUMENTO"] in row7["ARCHIVOS_SIN_RELACIONAR"] and "(punto 2)" in row7["ARCHIVOS_DE_OTROS_PUNTOS"]
+    assert row7["CONSULTA_MCP"] == f"indice_punto pedido={pedido} punto=7"
 
     # Excel pendiente de indexación: hojas, búsqueda en TODAS las columnas (JQ4 está más allá de la 200) y rango
     assert "POI 2024" in [sheet["hoja"] for sheet in data(call("leer_excel", pedido=pedido, codigo=excel))["hojas"]]

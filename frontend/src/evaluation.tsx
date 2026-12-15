@@ -1,4 +1,4 @@
-import { ArrowLeft, Bot, Check, ClipboardCopy, ClipboardPaste, Download, KeyRound, Pause, PencilLine, Play, RefreshCw, X } from 'lucide-react';
+import { ArrowLeft, Bot, Check, ClipboardCopy, ClipboardPaste, Download, KeyRound, MessageSquareText, Pause, PencilLine, Play, RefreshCw, X } from 'lucide-react';
 import { useState } from 'react';
 import type { AIAccess, AssessmentProposal, Coverage, Evaluation, EvaluationCitation } from './api';
 import { json } from './api';
@@ -14,13 +14,43 @@ export const COVERAGE: Record<Coverage, { label: string; tone: string }> = {
   no_aplicable_propuesta: { label: 'No aplicable', tone: 'slate' },
 };
 const ORIGIN: Record<string, string> = { manual: 'auditor', ia_externa_revisada: 'propuesta de IA revisada por el auditor' };
-const prompt = (pedido: string) => `Conéctate a SADE y evalúa el pedido ${pedido}: numeral por numeral, si lo que envió la entidad atiende completamente lo que pidió la comisión.
-1) Usa indice_pedido con pedido = ${pedido} y recorre TODO el inventario: mientras archivos.siguiente no sea null, vuelve a llamar con ese «desde». Revisa también los archivos sin vincular a ningún numeral.
-2) Abre cada archivo pertinente desde su original, aunque SADE no tenga su texto, con la herramienta adecuada: leer_paginas para PDF (modo imagen para las páginas escaneadas), Word y texto; leer_excel para Excel (hojas, rangos y buscar); obtener_documento para el original completo u otros formatos.
-3) Agota las continuaciones pertinentes: si una respuesta trae «siguiente» (más páginas, más filas o una búsqueda que no terminó), sigue hasta que sea null o explica por qué no hace falta. Un «Sin coincidencias» solo es definitivo si busqueda_completa es true.
-4) Para cada numeral dime: completa, parcial, sin evidencia o no evaluable; qué falta exactamente; y el sustento con el código del archivo y la página, o la hoja y el rango de celdas (por ejemplo «C2.1.2.43, POI 2024!A4:E14»).
-5) Distingue en tu respuesta: archivos que abriste, contenido que revisaste efectivamente (páginas o rangos) y archivos pendientes de verificación (recibidos pero que no pudiste abrir o leer).
-6) No uses proponer_evaluacion hasta que yo te lo confirme expresamente; después registra cada conclusión con los códigos tal como figuran en indice_pedido.`;
+type EvaluationPoint = Evaluation['points'][number];
+const RELATION_NAMES: Record<string, string> = { DIRECTA: 'directa', PARCIAL: 'parcial', COMPLEMENTARIA: 'complementaria', REFERENCIAL: 'referencial', NO_DETERMINADA: 'no determinada' };
+
+/** Indicación para ChatGPT de UN numeral: el oficio que se analiza, lo pedido, la información a considerar y los pasos. */
+function pointPrompt(data: Evaluation, point: EvaluationPoint) {
+  const pedido = data.root.paper_code || data.root.number || '';
+  const root = data.letters.find((entry) => entry.root);
+  const reiterations = data.letters.filter((entry) => !entry.root);
+  const also = point.requested_in.filter((step) => step.item_id !== point.id);
+  const related = point.received.map((entry) => `- ${entry.file_code} · ${entry.name} (relación ${entry.relation_type ? RELATION_NAMES[entry.relation_type] || entry.relation_type : 'sin tipo'}${entry.state === 'propuesta' ? ', sin confirmar' : ', confirmada'})`);
+  return `Conéctate a SADE con el conector «SADE evaluación» y evalúa SOLO el numeral ${point.numeral} del pedido ${pedido}. Haz una revisión exhaustiva.
+
+OFICIO QUE SE ANALIZA
+- Oficio original: ${data.root.number || 'sin número'} (código ${pedido})${root?.issued ? `, del ${displayDate(root.issued)}` : ''}.
+- Asunto: ${data.root.subject}
+${reiterations.length ? `- Reiterativos: ${reiterations.map((entry) => `${entry.number || ''} (${entry.paper_code})`).join('; ')}.` : '- Sin reiterativos.'}
+- Plazo que rige para este numeral: ${point.due ? displayDate(point.due) : 'sin plazo registrado'}${point.due_letter ? ` (${point.due_letter})` : ''}.
+
+LO QUE PIDIÓ LA COMISIÓN (numeral ${point.numeral})
+«${point.text}»
+${also.length ? `Precisiones de los reiterativos:\n${also.map((step) => `- ${step.paper_code} punto ${step.numeral}${step.text ? `: «${step.text}»` : ' (repite el pedido)'}`).join('\n')}\n` : ''}
+INFORMACIÓN QUE DEBES CONSIDERAR
+A) Relacionada en SADE con este numeral (revisión OBLIGATORIA de todos, uno por uno):
+${related.length ? related.join('\n') : '- Aún no hay archivos relacionados con este numeral.'}
+B) Archivos del pedido sin relacionar a ningún numeral (revisión OBLIGATORIA después de los del grupo A): te los entrega indice_punto, grupo SIN_RELACIONAR.
+C) Archivos relacionados con otros numerales (grupo RELACIONADO_A_OTRO_PUNTO): revísalos si, por su nombre, su descripción o una búsqueda de palabras clave, pueden atender también este numeral.
+
+PASOS
+1) Usa indice_punto con pedido = ${pedido} y punto = ${point.numeral}. Es el índice documental de SADE (Excel índice, hoja PUNTOS) para este numeral: el pedido, las respuestas y los archivos por grupo. Recórrelo completo: mientras archivos.siguiente no sea null, vuelve a llamar con ese «desde».
+2) Desglosa lo pedido en elementos verificables (cada dato, documento, periodo, unidad o formato que se solicita).
+3) Revisa uno por uno los archivos del grupo A desde su original, aunque SADE no tenga su texto: leer_paginas para PDF (modo imagen en páginas escaneadas), Word y texto; leer_excel para Excel (hojas, rangos y buscar); obtener_documento para el original completo u otros formatos. Sigue cada «siguiente» hasta el final del archivo o explica por qué no hace falta. Un «Sin coincidencias» solo es definitivo si busqueda_completa es true.
+4) Luego revisa del mismo modo todos los archivos del grupo B, y los del grupo C que puedan atender el numeral.
+5) Concluye la completitud del numeral: completa, parcial, sin evidencia o no evaluable. Para cada elemento del paso 2 indica si está atendido, con su sustento (código del archivo y página, o hoja y rango de celdas; por ejemplo «C2.1.2.43, POI 2024!A4:E14»), y di con precisión qué falta.
+6) Distingue: archivos que abriste, contenido que revisaste efectivamente (páginas o rangos), archivos pendientes de verificación (recibidos pero que no pudiste abrir o leer) y archivos de los grupos B o C que no revisaste, con el motivo.
+7) Si encuentras en el grupo B o C un archivo que atiende este numeral, indícalo para que el equipo lo relacione en SADE.
+8) No uses proponer_evaluacion hasta que yo te lo confirme expresamente; después registra la conclusión con punto = ${point.numeral} y los códigos tal como figuran en indice_punto.`;
+}
 // Ubicación citada: «3-4» es página; «POI 2024!A4:E14» es hoja y rango y se muestra tal cual.
 const place = (value: string) => ` (${/^\d/.test(value) ? 'pág. ' : ''}${value})`;
 
@@ -49,6 +79,7 @@ type Target = { point: Evaluation['points'][number]; proposal?: AssessmentPropos
 
 function EvaluationView({ api, base, download, audit, detail, data, refresh }: PageContext & { data: Evaluation; refresh: () => void }) {
   const [target, setTarget] = useState<Target>();
+  const [instructed, setInstructed] = useState<EvaluationPoint>();
   const [access, setAccess] = useState(false);
   const [paste, setPaste] = useState(false);
   const [notice, setNotice] = useState('');
@@ -102,7 +133,8 @@ function EvaluationView({ api, base, download, audit, detail, data, refresh }: P
         <tbody>{data.points.map((point) => <tr key={point.id}>
           <td><strong>{point.numeral}.</strong> <span className="pre-line">{point.text}</span>
             {point.requested_in.filter((step) => step.text).map((step) => <span key={step.item_id} className="muted block">
-              {step.paper_code} punto {step.numeral} (reitera): {step.text}</span>)}</td>
+              {step.paper_code} punto {step.numeral} (reitera): {step.text}</span>)}
+            <button className="link-button block" onClick={() => setInstructed(point)}><MessageSquareText size={14} />Indicación para ChatGPT</button></td>
           <td>{point.received.length ? <span className="stack-sm">{point.received.map((entry, index) => <span key={index} title={entry.name}>
             <span className="mono">{entry.file_code}</span> <em>{entry.relation_type ? RELATION_TYPES[entry.relation_type].label : ''}
               {entry.state === 'propuesta' ? ' · sin confirmar' : ''}</em></span>)}</span> : <span className="muted">Nada relacionado aún</span>}</td>
@@ -128,10 +160,26 @@ function EvaluationView({ api, base, download, audit, detail, data, refresh }: P
         (del oficio original o de sus reiterativos).</p>
     </section>
 
+    {instructed && <PromptDialog text={pointPrompt(data, instructed)} numeral={instructed.numeral} pedido={data.root.paper_code || ''} close={() => setInstructed(undefined)} />}
     {target && <EvaluateDialog {...{ api, base }} target={target} close={() => setTarget(undefined)} done={done} />}
-    {access && <AccessDialog {...{ api, base }} initial={connection} pedido={data.root.paper_code || data.root.number || ''} close={() => { setAccess(false); refresh(); }} />}
+    {access && <AccessDialog {...{ api, base }} initial={connection} close={() => { setAccess(false); refresh(); }} />}
     {paste && <PasteDialog {...{ api, base, detail: detail! }} close={() => setPaste(false)} done={done} />}
   </>;
+}
+
+function PromptDialog({ text, numeral, pedido, close }: { text: string; numeral: string; pedido: string; close: () => void }) {
+  const [copied, setCopied] = useState(false);
+  return <Modal title={`Indicación para ChatGPT · ${pedido} numeral ${numeral}`} close={close} size="wide">
+    <div className="modal-body">
+      <p className="muted">Abra un chat nuevo en ChatGPT, elija el conector «SADE evaluación» y pegue este texto. Úselo solo para este numeral;
+        para otro numeral, copie su propia indicación en otro chat.</p>
+      <textarea className="prompt-text" rows={20} readOnly value={text} />
+      {copied && <p className="muted">Se copió la indicación.</p>}
+    </div>
+    <footer className="form-actions"><span className="spacer" />
+      <button className="button secondary" onClick={close}>Cerrar</button>
+      <button className="button primary" onClick={() => { copy(text); setCopied(true); }}><ClipboardCopy size={15} />Copiar indicación</button></footer>
+  </Modal>;
 }
 
 function EvaluateDialog({ api, base, target, close, done }: { api: PageContext['api']; base: string; target: Target; close: () => void; done: (message: string) => void }) {
@@ -171,7 +219,7 @@ function EvaluateDialog({ api, base, target, close, done }: { api: PageContext['
   </Modal>;
 }
 
-function AccessDialog({ api, base, initial, pedido, close }: { api: PageContext['api']; base: string; initial: AIAccess; pedido: string; close: () => void }) {
+function AccessDialog({ api, base, initial, close }: { api: PageContext['api']; base: string; initial: AIAccess; close: () => void }) {
   const [connection, setConnection] = useState<AIAccess>(initial);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState('');
@@ -182,7 +230,6 @@ function AccessDialog({ api, base, initial, pedido, close }: { api: PageContext[
     catch (reason) { setError((reason as Error).message); }
   }
   const doCopy = (text: string, what: string) => { copy(text); setCopied(what); };
-  const text = prompt(pedido);
   return <Modal title="Conexión de la auditoría con ChatGPT" close={close} size="wide">
     <div className="modal-body">
       {!connection.exists ? <>
@@ -201,12 +248,11 @@ function AccessDialog({ api, base, initial, pedido, close }: { api: PageContext[
         {connection.url && <ol className="steps">
           <li>En ChatGPT: <strong>Configuración → Aplicaciones y conectores → Configuración avanzada</strong> y active el <strong>modo desarrollador</strong> (una sola vez).</li>
           <li><strong>Crear</strong> conector (una sola vez): nombre «SADE evaluación», pegue la dirección y elija <strong>Sin autenticación</strong> (la clave va en la dirección).</li>
-          <li>Para cada pedido: abra un chat nuevo, elija el conector «SADE evaluación» y pegue el pedido de abajo.</li>
+          <li>Para cada punto: en la tabla «Puntos del pedido» pulse <strong>«Indicación para ChatGPT»</strong> del numeral, cópiela, abra un chat nuevo,
+            elija el conector «SADE evaluación» y péguela. Un chat por punto, para una revisión exhaustiva.</li>
           <li>Revise lo que responda; cuando le pida registrar, las propuestas aparecerán aquí para aceptarlas o descartarlas.</li>
         </ol>}
-        <label className="field"><span>Pedido sugerido para ChatGPT ({pedido})</span><textarea rows={5} readOnly value={text} /></label>
         <span className="actions">
-          <button className="button secondary compact" onClick={() => doCopy(text, 'pedido')}><ClipboardCopy size={15} />Copiar pedido</button>
           {connection.active
             ? <button className="button secondary compact" onClick={() => act('/pause', { paused: true })}><Pause size={15} />Pausar conexión</button>
             : <button className="button secondary compact" onClick={() => act('/pause', { paused: false })}><Play size={15} />Reanudar conexión</button>}

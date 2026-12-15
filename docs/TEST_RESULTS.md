@@ -1,5 +1,10 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: un chat por punto (indice_punto y hoja PUNTOS)
+
+- `test_mcp_delivers_originals_without_indexing` (expediente ficticio): `indice_punto` del numeral 7 trae el texto pedido y los grupos OFICIO_DEL_PEDIDO 1, RELACIONADO_AL_PUNTO 1 (el Excel del POI, confirmado), SIN_RELACIONAR 3 (incluye el escaneado) y RELACIONADO_A_OTRO_PUNTO 1 (el informe PEI, punto 2), en ese orden y sin `siguiente`; un numeral inexistente es error. La hoja PUNTOS del Excel índice tiene la misma clasificación y la consulta `indice_punto pedido=C1.1.1 punto=7`. La prueba del índice importado espera la hoja PUNTOS.
+- `pytest tests` (API :8001, base `sigeda_test`): **39 aprobadas**. `npm run build` correcto. Captura con Playwright (Edge) de la tabla de puntos con «Indicación para ChatGPT» y de la ventana con el texto del numeral 7: sin errores de página.
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: correcciones por jefatura y vínculos del recibido
 
 - Nueva `test_corrections_by_chief_and_incoming_links` (auditoría con jefe e integrante nuevos y el administrador fuera de la

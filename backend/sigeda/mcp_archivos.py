@@ -258,6 +258,122 @@ def number_arg(args, name, default):
     return value
 
 
+# --- Índice de un numeral (un chat por punto) -------------------------------------------------------------------
+GROUPS = (
+    ("OFICIO_DEL_PEDIDO", "Oficio de la comisión (original o reiterativo): consúltelo si necesita el texto exacto del pedido."),
+    ("RELACIONADO_AL_PUNTO", "Relacionado en SADE con este numeral: revisión OBLIGATORIA, todos, uno por uno."),
+    ("SIN_RELACIONAR", ("Archivo del pedido aún no relacionado con ningún numeral: revisión OBLIGATORIA después de "
+                        "los relacionados (puede contener lo que falta).")),
+    ("RELACIONADO_A_OTRO_PUNTO", ("Relacionado con otro(s) numeral(es): revíselo si su nombre, descripción o una "
+                                  "búsqueda de palabras clave indica que también atiende este numeral.")),
+)
+
+
+def find_point(view, wanted):
+    numeral = str(wanted or "").strip().rstrip(".")
+    if not numeral:
+        raise Problem("Indique el numeral en 'punto' (por ejemplo 7). Use listar_puntos para verlos.")
+    for point in view["points"]:
+        if point["numeral"].strip().rstrip(".") == numeral:
+            return point
+    available = ", ".join(point["numeral"] for point in view["points"]) or "ninguno"
+    raise Problem(f"El numeral «{numeral}» no existe en este pedido. Numerales del oficio original: {available}.")
+
+
+def point_groups(view, point, documents):
+    """Clasifica el inventario del pedido para un numeral: oficios, relacionados a él, sin relacionar y de otros."""
+    own = {}
+    for entry in point["received"]:
+        own.setdefault(entry["file_code"], []).append(
+            {"TIPO_RELACION": entry["relation_type"], "ESTADO_VALIDACION": (entry["state"] or "").upper()})
+    others = {}
+    for other in view["points"]:
+        if other["id"] != point["id"]:
+            for entry in other["received"]:
+                others.setdefault(entry["file_code"], set()).add(other["numeral"])
+    grouped = {name: [] for name, _ in GROUPS}
+    for entry in documents.values():
+        code = entry["codigo"]
+        if entry["origen"] == "comision":
+            grouped["OFICIO_DEL_PEDIDO"].append((entry, {}))
+        elif code in own:
+            grouped["RELACIONADO_AL_PUNTO"].append((entry, {"RELACION_CON_ESTE_PUNTO": own[code],
+                                                            "TAMBIEN_RELACIONADO_CON": sorted(others.get(code, []))}))
+        elif code in others:
+            grouped["RELACIONADO_A_OTRO_PUNTO"].append((entry, {"RELACIONADO_CON_PUNTOS": sorted(others[code])}))
+        else:
+            grouped["SIN_RELACIONAR"].append((entry, {}))
+    return grouped
+
+
+def point_record(number, group, entry, extra):
+    return {"N": number, "GRUPO": group, "ID_DOCUMENTO": entry["codigo"], "NOMBRE_ORIGINAL": entry["nombre"],
+            "RUTA_ORIGINAL": entry["carpeta"], "EXTENSION": extension(entry["nombre"]).lstrip(".") or None,
+            "DOCUMENTO_DE_REMISION": entry["documento"], "FECHA_RECEPCION": entry["recibido"],
+            "DESCRIPCION_BREVE": entry["descripcion"], **extra,
+            "TEXTO_EN_SADE": f"{entry['fragmentos']} fragmento(s), lectura {entry['lectura']}",
+            "COMO_LEERLO": access_kind(entry["nombre"])}
+
+
+def tool_point(ctx, session, letter, args, documents):
+    """Índice documental de UN numeral: el pedido, lo que se pidió y los archivos por grupo, en tramos completos."""
+    view = evaluacion.evaluation_view(ctx, letter)
+    point = find_point(view, args.get("punto"))
+    grouped = point_groups(view, point, documents)
+    ordered = [(name, entry, extra) for name, _ in GROUPS for entry, extra in grouped[name]]
+    first = number_arg(args, "desde", 1)
+    if first > max(1, len(ordered)):
+        raise Problem(f"El índice del numeral tiene {len(ordered)} archivo(s): use desde entre 1 y {len(ordered)}.")
+    result = {"pedido": {"codigo": view["root"]["paper_code"], "numero": view["root"]["number"]}, "punto": point["numeral"]}
+    if first == 1:
+        root = next(entry for entry in view["letters"] if entry["root"])
+        assessment = point["assessment"] or {}
+        numeral = {"PUNTO": point["numeral"], "TEXTO_SOLICITADO": point["text"], "DESCRIPCION_BREVE": point["summary"],
+                   "PEDIDO_TAMBIEN_EN": [{"oficio": step["paper_code"], "punto": step["numeral"], "precision": step["text"]}
+                                         for step in point["requested_in"] if step["item_id"] != point["id"]],
+                   "PLAZO_QUE_RIGE": point["due"], "DE_OFICIO": point["due_letter"],
+                   "EVALUACION_VIGENTE": {"completitud": assessment.get("coverage"), "que_falta": assessment.get("missing")}
+                   if assessment else None,
+                   "PROPUESTAS_PENDIENTES": len(point["proposals"])}
+        if size_of(numeral) > RESPONSE_BUDGET // 4:
+            numeral["TEXTO_SOLICITADO"] = None
+            numeral["AVISO"] = (f"El texto del numeral es demasiado extenso para el índice: léalo en el oficio "
+                                f"{root['paper_code']} con leer_paginas.")
+        header = index_header(ctx, letter, documents)
+        result.update({
+            "pedido": {**header["pedido"], "fecha": root["issued"].isoformat() if root.get("issued") else None},
+            "oficios": header["oficios"], "numeral": numeral, "respuestas": header["respuestas"],
+            "grupos": [{"grupo": name, "archivos": len(grouped[name]), "que_hacer": guide} for name, guide in GROUPS]})
+    else:
+        result["nota"] = "El pedido, el numeral, las respuestas y los grupos están en el primer tramo (indice_punto sin desde)."
+    budget = RESPONSE_BUDGET - size_of(result) - 2000
+    files, used = [], 0
+    for number, (group, entry, extra) in enumerate(ordered[first - 1:], first):
+        record = point_record(number, group, entry, extra)
+        cost = size_of(record)
+        if files and (used + cost > budget or len(files) >= INVENTORY_PAGE):
+            break
+        if cost > budget:
+            record = {key: record[key] for key in ("N", "GRUPO", "ID_DOCUMENTO", "NOMBRE_ORIGINAL", "COMO_LEERLO")}
+            record["AVISO"] = "Registro recortado por su tamaño: use obtener_documento con este código para ver sus datos."
+            cost = size_of(record)
+        files.append(record)
+        used += cost
+    last = first + len(files) - 1
+    result["archivos"] = {
+        "total": len(ordered), "entregados_desde": first, "entregados_hasta": last, "indice_completo": last >= len(ordered),
+        "siguiente": {"herramienta": "indice_punto", "punto": point["numeral"], "desde": last + 1} if last < len(ordered) else None,
+        "lista": files}
+    result["como_usar"] = (
+        "Este es el índice documental de SADE (INDICE_DOCUMENTAL.xlsx, hoja PUNTOS) filtrado para este numeral. Recórralo "
+        "completo: mientras 'siguiente' no sea null, vuelva a llamar con ese 'desde'. Orden de revisión: 1) TODOS los "
+        "RELACIONADO_AL_PUNTO, uno por uno y desde el original; 2) TODOS los SIN_RELACIONAR; 3) los RELACIONADO_A_OTRO_PUNTO "
+        "que por su nombre, descripción o una búsqueda de palabras clave puedan atender este numeral. Ábralos con "
+        "leer_paginas, leer_excel u obtener_documento aunque TEXTO_EN_SADE diga 0 fragmentos. Un archivo que no pueda "
+        "abrir es «pendiente de verificación».")
+    return result
+
+
 # --- Original completo ----------------------------------------------------------------------------------------
 def tool_original(ctx, session, letter, args, documents):
     entry, path = pick(ctx, letter, args, documents)
