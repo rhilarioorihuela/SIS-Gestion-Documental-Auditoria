@@ -1,5 +1,13 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: botón «Guardar y usar en este chat»
+
+- Edge (Playwright) con anfitrión simulado y C2.1.2.14 (5,9 MB en el servidor): con `message: { text, resourceLink }` se guarda
+  «C2.1.2.14 - anexo-1-ROF-2024-vigente.pdf» con `{ library: true }` y se envía `ui/message` con el texto y un `resource_link`
+  al enlace de la copia (`openai/fileId`); con `message: { text }` se envía solo el texto y la fila lo dice; sin `ui/message` se usa
+  `sendFollowUpMessage` y la fila dice «sin recurso adjunto». Sin errores de página. `pytest tests`: **39 aprobadas**.
+- Sesión real de ChatGPT: pendiente (Biblioteca, adjunto en el mensaje y lectura de una página nueva sin SADE).
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: tarjeta de copias con el canal estándar MCP Apps
 
 - Edge (Playwright) con una página anfitriona que implementa el lado del anfitrión del canal estándar: la tarjeta envía

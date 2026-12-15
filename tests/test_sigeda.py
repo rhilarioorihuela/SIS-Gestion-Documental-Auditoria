@@ -1434,9 +1434,10 @@ def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
     assert rpc("initialize", protocolVersion="2025-06-18")["result"]["capabilities"]["resources"] is not None
     assert [entry["uri"] for entry in rpc("resources/list")["result"]["resources"]] == [widget_uri]
     widget = rpc("resources/read", uri=widget_uri)["result"]["contents"][0]
-    assert widget["mimeType"] == "text/html;profile=mcp-app" and "Guardar seleccionados en Biblioteca" in widget["text"]
+    assert widget["mimeType"] == "text/html;profile=mcp-app" and "Guardar y usar en este chat" in widget["text"]
     assert all(step in widget["text"] for step in ("'ui/initialize'", "'ui/notifications/initialized'", "'ui/notifications/tool-result'",
-                                                   "'2026-01-26'", "uploadFile(copy, { library: true })"))
+                                                   "'2026-01-26'", "uploadFile(copy, { library: true })",
+                                                   "request('ui/message'"))
     assert widget["_meta"]["ui"]["csp"]["connectDomains"] == ["https://sade.prueba"]
     assert "error" in rpc("resources/read", uri="ui://otro")
     copies = call("guardar_copias", pedido=pedido, codigos=[excel.lower(), scan["ID_DOCUMENTO"], "C9.9.9"])
