@@ -26,6 +26,7 @@ from .extraction import ocr_page, scanned_page, with_stamps
 from . import cadena, models as m, papers, schemas as s
 from .letters import RELATION_LABELS, checked_related, extension_requests, grant_extension, replace_related
 from .config import setting
+from .costos import Meter, record
 from .storage import LocalStorage, register_document
 from .workflow import Access, apply_due, audits, log, row
 
@@ -34,8 +35,6 @@ logger = logging.getLogger("sigeda.oficios")
 # Modelo normal (económico) y modelo avanzado, que el auditor elige solo para oficios difíciles.
 MODEL = setting("ANTHROPIC_MODEL", "claude-haiku-5-5")
 ADVANCED_MODEL = setting("ANTHROPIC_ADVANCED_MODEL", "claude-opus-5-5")
-# Precio en US$ por millón de tokens (entrada, salida), para mostrar el costo aproximado de cada lectura.
-PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 EFFORT = setting("ANTHROPIC_EFFORT", "medium")
 MAX_PAGES = 40
 MAX_POINTS = 50
@@ -232,7 +231,8 @@ def analyze(ctx, document, path, model=None):
             body = ("(Texto obtenido por reconocimiento óptico de caracteres: puede tener errores de lectura; "
                     "corrígelos solo cuando sean evidentes.)\n\n" + body)
         content = [{"type": "text", "text": f"{context}\n\n<documento nombre=\"{document.name}\">\n{body}\n</documento>"}]
-    data, usage = ask(content, SYSTEM, SCHEMA, model)
+    meter = Meter(ctx.audit_id, ctx.user_id, "oficio_emitido", document.id, document.name, len(pages))
+    data, usage = ask(content, SYSTEM, SCHEMA, model, meter)
     return normalize(data, letters), source, usage
 
 
@@ -259,12 +259,22 @@ def pdf_content(path, pages, source, limit=None):
     return {"type": "text", "text": body}
 
 
-def ask(content, system, schema, model=None):
-    """Consulta a Claude con salida estructurada. Devuelve (datos, uso con costo aproximado)."""
+def ask(content, system, schema, model=None, meter=None):
+    """Consulta a Claude con salida estructurada. Devuelve (datos, uso con costo aproximado).
+
+    Cada consulta, también la que falla, queda anotada con su costo en «Costos de IA» (`meter` dice qué acción la hizo).
+    """
     import anthropic
 
+    model = model or MODEL
+
+    def failed(message, response=None):
+        tokens = response.usage if response is not None else None
+        record(meter, response.model if response is not None else model, tokens.input_tokens if tokens else 0,
+               tokens.output_tokens if tokens else 0, getattr(response, "_request_id", None), message)
+        return AnalysisError(message)
+
     try:
-        model = model or MODEL
         params = {"model": model, "max_tokens": 16000, "system": system, "messages": [{"role": "user", "content": content}],
                   "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": schema}}}
         if model.startswith("claude-haiku"):
@@ -272,28 +282,29 @@ def ask(content, system, schema, model=None):
         else:
             response = claude().beta.messages.create(**params, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
     except anthropic.AuthenticationError:
-        raise AnalysisError("La clave de Anthropic no es válida. Revise la configuración del servidor.") from None
+        raise failed("La clave de Anthropic no es válida. Revise la configuración del servidor.") from None
     except anthropic.RateLimitError:
-        raise AnalysisError("Se alcanzó el límite de uso de la IA. Intente nuevamente en unos minutos.") from None
+        raise failed("Se alcanzó el límite de uso de la IA. Intente nuevamente en unos minutos.") from None
     except anthropic.APIConnectionError:
-        raise AnalysisError("No hubo conexión con el servicio de IA. Verifique la red e intente nuevamente.") from None
+        raise failed("No hubo conexión con el servicio de IA. Verifique la red e intente nuevamente.") from None
     except anthropic.APIStatusError as error:
         logger.warning("Anthropic respondió %s (request-id %s)", error.status_code, getattr(error, "request_id", ""))
-        raise AnalysisError("El servicio de IA no pudo procesar el documento. Intente nuevamente.") from None
+        raise failed("El servicio de IA no pudo procesar el documento. Intente nuevamente.") from None
     if response.stop_reason == "refusal":
-        raise AnalysisError("La IA no procesó este documento. Pruebe con el modelo avanzado o complete los datos manualmente.")
+        raise failed("La IA no procesó este documento. Pruebe con el modelo avanzado o complete los datos manualmente.", response)
     if response.stop_reason == "max_tokens":
-        raise AnalysisError("El documento es demasiado extenso para analizarlo de una vez. Complete los datos manualmente.")
+        raise failed("El documento es demasiado extenso para analizarlo de una vez. Complete los datos manualmente.", response)
     text = next((block.text for block in response.content if block.type == "text"), "")
     try:
         data = json.loads(text)
     except ValueError:
-        raise AnalysisError("La respuesta de la IA no tuvo el formato esperado. Intente nuevamente.") from None
+        raise failed("La respuesta de la IA no tuvo el formato esperado. Intente nuevamente.", response) from None
     usage = {"input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens,
              "model": response.model, "request_id": response._request_id}
-    price = PRICES.get(model)
-    if price:
-        usage["cost_usd"] = round((usage["input_tokens"] * price[0] + usage["output_tokens"] * price[1]) / 1_000_000, 5)
+    # El costo se calcula con el modelo que realmente respondió (puede ser el de respaldo, no el pedido).
+    cost = record(meter, response.model, usage["input_tokens"], usage["output_tokens"], usage["request_id"])
+    if cost is not None:
+        usage["cost_usd"] = round(cost, 5)
     return data, usage
 
 

@@ -4,7 +4,7 @@ from uuid import uuid4
 from pgvector.sqlalchemy import VECTOR
 from sqlalchemy import (
     BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey,
-    ForeignKeyConstraint, Integer, String, Text, UniqueConstraint,
+    ForeignKeyConstraint, Integer, Numeric, String, Text, UniqueConstraint,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -641,3 +641,33 @@ class AssessmentProposal(Scoped, Base):
     reviewer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     reviewed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     assessment_id: Mapped[str | None] = mapped_column(String(36))
+
+
+class ExchangeRate(Base):
+    """Tipo de cambio SBS venta (S/ por US$) publicado por el BCRP, por día hábil. Dato público, sin auditoría."""
+
+    __tablename__ = "exchange_rates"
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    rate: Mapped[float] = mapped_column(Numeric(8, 4))
+    source: Mapped[str] = mapped_column(String(80), default="BCRP PD04640PD")
+    fetched: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class AIUsage(Scoped, Base):
+    """Costo de cada consulta a Claude (solo inserción; la administración la lee en «Costos de IA»). Migración 0019."""
+
+    __tablename__ = "ai_usage"
+    __table_args__ = scoped()
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    action: Mapped[str] = mapped_column(String(40))
+    document_id: Mapped[str | None] = mapped_column(String(36))
+    document: Mapped[str] = mapped_column(String(300), default="")
+    pages: Mapped[int | None] = mapped_column(Integer)
+    model: Mapped[str] = mapped_column(String(60), default="")
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Numeric(12, 6), default=0)
+    request_id: Mapped[str | None] = mapped_column(String(120))
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    error: Mapped[str] = mapped_column(String(300), default="")

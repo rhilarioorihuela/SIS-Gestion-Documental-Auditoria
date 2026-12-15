@@ -2,11 +2,12 @@ import './style.css';
 import './theme-cgr.css';
 import {
   Archive, ArrowDownLeft, ArrowRight, Building2, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Database, FileUp, FolderTree,
-  KeyRound, LayoutDashboard, LogOut, Mail, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
+  Coins, KeyRound, LayoutDashboard, LogOut, Mail, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, downloader, fileFetcher, json } from './api';
+import { CostsPage } from './costs';
 import type { Audit, Health, User } from './api';
 import { DashboardPage } from './dashboard';
 import { HolidaysPage } from './holidays';
@@ -53,7 +54,7 @@ function LogoSlot({ variant = '' }: { variant?: string }) {
   return <span className="logo-slot"><img src={`/img/logo-institucional${variant}.png`} alt="Logo institucional" onError={() => setMissing(true)} /></span>;
 }
 
-const adminModule = { key: 'usuarios', label: 'Usuarios', icon: Users };
+const adminModules = [{ key: 'usuarios', label: 'Usuarios', icon: Users }, { key: 'costos', label: 'Costos de IA', icon: Coins }];
 
 /** Panel rojo institucional de las pantallas de acceso (inicio de sesión y cambio obligatorio de contraseña). */
 function LoginSide({ health }: { health?: Health }) {
@@ -160,7 +161,7 @@ function App() {
   const audit = workable.find((entry) => entry.id === selected) || workable[0];
   const visible = modules;
   const navigation = user?.is_admin ? visible.map((group) => group.group === 'Administración'
-    ? { ...group, items: [...group.items, adminModule] } : group) : visible;
+    ? { ...group, items: [...group.items, ...adminModules] } : group) : visible;
   const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
   const base = `/audits/${audit?.id}`;
   const pageProps = { api, base, download, fetchFile, detail: current.detail, audit };
@@ -170,6 +171,7 @@ function App() {
     auditId={(current.detail || audit?.id)!} user={user} onChanged={() => { refreshAudits(); }} />;
   else if (current.page === 'feriados') content = <HolidaysPage api={api} />;
   else if (current.page === 'usuarios' && user?.is_admin) content = <UsersPage api={api} currentUser={user} />;
+  else if (current.page === 'costos' && user?.is_admin) content = <CostsPage api={api} download={download} />;
   else if (!audit) content = <><Heading title="Panel de control" />
     <Message kind={auditError ? 'error' : 'info'} value={auditError || (user ? 'Cree o seleccione una auditoría para comenzar.' : 'Cargando auditorías…')} /></>;
   else {

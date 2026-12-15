@@ -333,3 +333,17 @@ def test_pending_extension_and_late_days():
     assert late_business_days(due, date(2026, 11, 9), set()) == 1      # el fin de semana no cuenta
     assert late_business_days(due, date(2026, 11, 11), {"2026-11-10"}) == 2  # lunes 9 y miércoles 11
     assert late_business_days(None, date(2026, 11, 11), set()) == 0
+
+
+def test_ai_costs_prices_and_bcrp_rates():
+    from datetime import date
+    from decimal import Decimal
+    from sigeda.costos import cost_of, parse_rates, price_of
+
+    assert price_of("claude-opus-5-5") == (4.0, 20.0) and price_of("claude-haiku-5-5-20261001") == (0.10, 0.50)
+    assert price_of("claude-haiku-5-50") is None and cost_of("otro-modelo", 10, 10) is None
+    assert cost_of("claude-opus-5-5", 1000, 500) == 0.014
+    payload = {"periods": [{"name": "11.Dic.26", "values": ["3.471"]}, {"name": "08.Dic.26", "values": ["n.d."]},
+                           {"name": "02.Set.26", "values": ["3.512"]}, {"name": "05.Ene.27", "values": ["99"]}]}
+    assert parse_rates(payload) == [(date(2026, 12, 11), Decimal("3.471")), (date(2026, 9, 2), Decimal("3.512"))]
+    assert parse_rates(None) == [] and parse_rates({"periods": [{"name": "x"}]}) == []

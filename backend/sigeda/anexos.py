@@ -18,6 +18,7 @@ from pydantic import Field
 
 from . import models as m, papers, partes, schemas as s, vigencia
 from .extraction import parts
+from .costos import Meter
 from .oficios import MODEL, AnalysisError, ai_available, ask, clip, pdf_content, read_pdf
 from .respuestas import GROUP, dispatch, folder_path, registered_as, resume_pending, safe_name
 from .storage import LocalStorage, register_document
@@ -250,7 +251,9 @@ def classify_once(ctx, letter, requests, document, occurrence, pages, model):
         content.append({"type": "text", "text": f"<contenido>\n{block['text'][:EXCERPT]}\n</contenido>"})
     else:
         content.insert(0, block)
-    data, usage = ask(content, SYSTEM, SCHEMA, model)
+    meter = Meter(ctx.audit_id, ctx.user_id, "anexo_puntos", document.id, f"{occurrence.paper_code} {document.name}",
+                  min(pages, total) if total else None)
+    data, usage = ask(content, SYSTEM, SCHEMA, model, meter)
     return data, usage, total
 
 

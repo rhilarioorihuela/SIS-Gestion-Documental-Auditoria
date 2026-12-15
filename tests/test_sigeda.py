@@ -1203,3 +1203,45 @@ def test_point_evaluation_with_external_ai(context):
     assert pasted_proposal["origin"] == "paquete"
     user.call("POST", f"{base}/assessment-proposals/{pasted_proposal['id']}/discard")
     user.call("POST", f"{base}/assessment-proposals/{pasted_proposal['id']}/discard", 409)
+
+
+def test_ai_costs_dashboard(context):
+    """Costos de IA: cada consulta queda anotada (también las fallidas), solo la administración la ve y se expresa en soles
+    con el tipo de cambio del día o el último publicado antes."""
+    from datetime import datetime
+    from sigeda.costos import LIMA
+    from sqlalchemy import create_engine, func, select, text
+    from sigeda import models as m
+    from sigeda.config import Session
+    from sigeda.costos import Meter, record
+
+    admin, other, base, _ = context
+    audit_id = base.split("/")[-1]
+    today = datetime.now(LIMA).date()
+    with create_engine(os.environ["ADMIN_DATABASE_URL"]).begin() as db:  # tipos de cambio sintéticos (sin consultar al BCRP)
+        for days in range(1, 12):
+            db.execute(text("INSERT INTO exchange_rates (day, rate, source) VALUES (:day, 3.5, 'prueba') "
+                            "ON CONFLICT (day) DO UPDATE SET rate = 3.5, source = 'prueba'"), {"day": today - timedelta(days=days)})
+        db.execute(text("DELETE FROM exchange_rates WHERE day >= :day"), {"day": today})  # hoy aún no publicado
+    cost = record(Meter(audit_id, None, "oficio_emitido", None, "oficio.pdf", 3), "claude-haiku-5-5-20261001",
+                  1_000_000, 100_000, "req_prueba")
+    assert cost == 0.15  # 1 M de entrada a US$ 0,10 + 100 mil de salida a US$ 0,50 (modelo con sufijo de versión)
+    assert record(Meter(audit_id, None, "anexo_puntos", None, "C2.1.1.1 anexo.pdf"), "claude-opus-5-5", error="Sin conexión") == 0
+    with Session.begin() as db:  # sin contexto de administración, la base no deja leer los costos (RLS)
+        assert db.scalar(select(func.count()).select_from(m.AIUsage)) == 0
+
+    other.call("GET", "/admin/ai-costs", 403)
+    data = admin.call("GET", f"/admin/ai-costs?desde={today}&auditoria={audit_id}")
+    assert data["totals"]["calls"] == 2 and data["totals"]["failed"] == 1 and data["totals"]["pages"] == 3
+    assert data["totals"]["cost_usd"] == pytest.approx(0.15) and data["totals"]["cost_pen"] == pytest.approx(0.525)
+    assert {entry["label"] for entry in data["by_action"]} == {"Leer oficio emitido", "Relacionar anexo con los puntos"}
+    assert {entry["label"] for entry in data["by_model"]} == {"Haiku 5.5", "Opus 5.5"}
+    assert data["by_user"][0]["label"] == "Proceso automático" and data["exchange"]["rate"] == 3.5
+    read = next(item for item in data["items"] if item["ok"])
+    assert (read["rate"], read["cost_pen"], read["request_id"]) == (3.5, pytest.approx(0.525), "req_prueba")
+    assert next(item for item in data["items"] if not item["ok"])["error"] == "Sin conexión"
+    admin.call("GET", f"/admin/ai-costs?desde={today}&hasta={today - timedelta(days=1)}", 422)
+
+    sheet = load_workbook(BytesIO(admin.call("GET", f"/admin/ai-costs.xlsx?desde={today}&auditoria={audit_id}", raw=True)))["COSTOS_IA"]
+    rows = list(sheet.iter_rows(values_only=True))
+    assert rows[0][9:12] == ("Costo US$", "Tipo de cambio SBS venta (BCRP)", "Costo S/") and len(rows) == 3

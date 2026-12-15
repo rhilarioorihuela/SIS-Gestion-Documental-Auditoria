@@ -6,6 +6,8 @@ Versión **0.2.0** (10 de diciembre de 2026). Preparada para el piloto en la red
 
 ## En desarrollo: 0.3 (rama `mejoras-v0.2`)
 
+- **Costos de IA (solo administración, 14/12/2026):** cada consulta a Claude (también las fallidas) queda en `ai_usage` con acción, documento, hojas, modelo que respondió, tokens, costo en US$ y número de solicitud de Anthropic; página «Costos de IA» con totales, por mes, acción, auditoría, usuario y modelo, detalle paginado y exportación a Excel. Costo en soles con el tipo de cambio SBS venta del BCRP (API pública, serie PD04640PD; el del día o el último publicado antes), guardado en `exchange_rates`. El registro va en una transacción propia y nunca interrumpe al auditor; los totales se calculan en la base. Migración `0019`.
+- **nginx sin 502 tras actualizar:** el proxy web vuelve a consultar la dirección del backend (DNS interno de Docker) cuando este se recrea.
 - **Referencia completa y nuevos tipos de oficio (14/12/2026):** la referencia se registra completa y tal como figura (hasta 6 000 caracteres, una línea por referencia o literal a), b), c)); tipos de oficio «Acreditación de la comisión» y «Otro» (con «¿Qué tipo de oficio es?» obligatorio); la IA clasifica por el propósito principal y, si duda, elige «Otro». Migración `0018`.
 - **Publicación en la nube (pruebas):** servidor GCP con dominio `sade-ade.lat` (`compose.cloud.yaml`, `deploy/Caddyfile.cloud`; certificados de Let's Encrypt; la IP fija redirige al dominio). Solo datos de demostración hasta autorización de la CGR.
 - **Ciclo de la auditoría:** código `ADE-año-n`, registro de personas con código CGR, comisión (supervisor, jefe, 1–4 integrantes) con historial por parte, etapas con entregables y ficha con línea de tiempo (migración `0005`).

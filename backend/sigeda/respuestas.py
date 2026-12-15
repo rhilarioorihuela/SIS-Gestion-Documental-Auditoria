@@ -23,6 +23,7 @@ from fastapi import File, Form, HTTPException, UploadFile
 from sqlalchemy import select
 
 from . import models as m, papers, schemas as s
+from .costos import Meter
 from .letters import label, letter_request
 from .oficios import (ADVANCED_MODEL, MODEL, NULLABLE_STRING, AnalysisError, ai_available, ask, clip, find_by_number,
                       open_draft, pdf_content, read_pdf, split_cited)
@@ -143,7 +144,8 @@ def analyze(ctx, document, path, model=None):
         content = [{"type": "text", "text": f"{intro}<documento nombre=\"{document.name}\">\n{block['text']}\n</documento>"}]
     else:
         content = [block, {"type": "text", "text": f"{intro}El documento adjunto (PDF escaneado) es el que se registra."}]
-    data, usage = ask(content, SYSTEM, SCHEMA, model)
+    meter = Meter(ctx.audit_id, ctx.user_id, "documento_recibido", document.id, document.name, len(pages))
+    data, usage = ask(content, SYSTEM, SCHEMA, model, meter)
     return normalize(data, letters), source, usage
 
 

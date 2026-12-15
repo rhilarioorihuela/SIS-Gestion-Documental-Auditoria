@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .config import AUTH_MODE, DEMO_MODE, JWT_SECRET, Session, flag
 from .workflow import api, audits
-from . import accounts, documents, holidays, imports, letters, lifecycle, oficios, respuestas, anexos, partes, cadena, evaluacion  # noqa: F401  (registran rutas)
+from . import accounts, costos, documents, holidays, imports, letters, lifecycle, oficios, respuestas, anexos, partes, cadena, evaluacion  # noqa: F401  (registran rutas)
 
 logger = logging.getLogger("sigeda.http")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -69,4 +69,5 @@ def health():
 
 app.include_router(api)
 app.include_router(accounts.router)
+app.include_router(costos.router)
 app.include_router(audits)

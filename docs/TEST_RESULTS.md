@@ -134,6 +134,15 @@
 | Suite completa contra la API de pruebas (:8001, base `sigeda_test`) | **16 aprobadas**. Nuevas: `test_national_holidays` (Semana Santa y feriados fijos) y `test_holidays` (permisos, duplicados 409, día no laborable, feriado regional que solo aplica con la región de la entidad, edición, eliminación y recálculo del vencimiento, carga de un año). |
 | Frontend | `npm run build` sin errores. Capturas en Edge de *Feriados* (jefe y supervisor), diálogo *Agregar día* y *Configuración*, sin errores de página. |
 
+## Costos de IA y tipo de cambio — 14 de diciembre de 2026
+
+| Comprobación | Resultado |
+| --- | --- |
+| Migración `0019` | Aplicada en `sigeda_test` y en la base de trabajo (respaldo `sigeda-antes-0019-*.dump`). |
+| Suite completa (API de pruebas :8001) | **37 aprobadas**: `test_ai_costs_dashboard` (registro de consulta correcta y fallida, RLS: sin contexto de administración no se leen los costos, 403 para no administradores, totales US$ 0,15 → S/ 0,525 con TC 3,5 del último día publicado, exportación a Excel) y `test_ai_costs_prices_and_bcrp_rates` (tarifas con sufijo de versión, lectura de la respuesta del BCRP con «n.d.»). |
+| API del BCRP | Consulta real de PD04640PD del 1 al 14/12/2026: 7 días hábiles (p. ej. 11/12/2026: S/ 3,471). |
+| Frontend | `npm run build` sin errores. Captura (Edge) del tablero con datos de la base de pruebas, sin errores de página. |
+
 ## Referencia completa y tipos de oficio — 14 de diciembre de 2026
 
 | Comprobación | Resultado |

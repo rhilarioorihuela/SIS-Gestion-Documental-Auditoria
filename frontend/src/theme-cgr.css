@@ -432,3 +432,11 @@ ol.steps li { display: list-item; }
 
 /* Confirmación dentro de una ventana (p. ej. «Cambiar clave» de la conexión con ChatGPT). */
 .confirm-box { margin-top: 0.75rem; padding: 0.75rem; border: 1px solid #e01c19; border-radius: 6px; background: #fff7f7; }
+
+/* Costos de IA (administración) */
+.costs-filters { padding: 14px 18px 4px; margin-bottom: 15px; }
+.costs-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px; margin: 15px 0; }
+.costs-document { display: inline-block; max-width: 260px; overflow-wrap: anywhere; }
+.costs-pager { justify-content: flex-end; align-items: center; gap: 10px; padding: 0 18px 16px; }
+.text-danger { color: var(--rojo); font-weight: 600; }
+@media (max-width: 1000px) { .costs-grid { grid-template-columns: 1fr; } }
