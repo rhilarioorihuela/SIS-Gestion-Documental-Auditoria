@@ -415,7 +415,7 @@ def tool_original(ctx, session, letter, args, documents):
 
 
 # --- Copias en ChatGPT (tarjeta «Guardar seleccionados en Biblioteca») ------------------------------------------
-WIDGET_URI = "ui://sade/copias-v1.html"
+WIDGET_URI = "ui://sade/copias-v2.html"  # cambie la versión al modificar la tarjeta (ChatGPT la guarda en caché)
 WIDGET_MIME = "text/html;profile=mcp-app"
 MAX_COPIES = 20
 MAX_COPY_BYTES = 500 * 1024 * 1024  # ChatGPT admite hasta 512 MB por archivo

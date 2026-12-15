@@ -26,6 +26,7 @@ from .security import Scope, set_scope
 from .workflow import log
 
 logger = logging.getLogger("sigeda.mcp")
+trace = logging.getLogger("uvicorn.error")  # sale en «docker compose logs mcp» (sin claves ni contenido)
 PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_TEXT = 60_000
 MAX_RESPONSE = 150_000  # caracteres de una respuesta de texto (las herramientas ya entregan menos: ver mcp_archivos)
@@ -388,6 +389,7 @@ def answer(ctx, session, message):
     method, params, ident = message.get("method"), message.get("params") or {}, message.get("id")
     if ident is None:
         return None  # notificación (p. ej. notifications/initialized): no lleva respuesta
+    trace.info("MCP %s%s", method, f" {params.get('name') or params.get('uri') or ''}".rstrip() if method in ("tools/call", "resources/read") else "")
     if method == "initialize":
         requested = params.get("protocolVersion")
         result = {"protocolVersion": requested if requested in PROTOCOLS else PROTOCOLS[0],
@@ -463,6 +465,7 @@ def download(token: str):
             return JSONResponse({"error": "El archivo no está disponible."}, status_code=404, headers=CORS)
         name = document.name
         log(ctx, "ia_externa_descarga", session.id, session=session.id, document=document_id)
+        trace.info("MCP descarga documento %s (%s bytes)", document_id, path.stat().st_size)
     # CORS: la tarjeta de ChatGPT (otro origen) descarga el original para guardar la copia. El enlace es la credencial
     # (firmado, 15 minutos, atado a la conexión); no hay cookies, por eso basta con «*».
     return FileResponse(path, filename=name, media_type="application/octet-stream",

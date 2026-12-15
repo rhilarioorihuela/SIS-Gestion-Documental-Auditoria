@@ -1,5 +1,14 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: tarjeta de copias con el canal estándar MCP Apps
+
+- Edge (Playwright) con una página anfitriona que implementa el lado del anfitrión del canal estándar: la tarjeta envía
+  `ui/initialize` (protocolo 2026-01-26) y `ui/notifications/initialized`, recibe la lista por `ui/notifications/tool-result`
+  (1 fila, C2.1.2.4) e informa su tamaño. Sin `window.openai.uploadFile` el botón queda deshabilitado con aviso; con él se
+  habilita, pide el enlace con `tools/call` → `obtener_documento`, guarda «C2.1.2.4 - Plan de Desarrollo Concertado
+  2016-2021.pdf» con `{ library: true }` y avisa con `ui/update-model-context`. Compatibilidad con solo `window.openai`: correcta.
+  Sin errores de página. `pytest tests`: **39 aprobadas** (la prueba verifica el canal en el HTML servido por `resources/read`).
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: indicación por punto más rápida y limitaciones
 
 - `test_point_evaluation_with_external_ai`: la propuesta por MCP con `limitaciones` las guarda y la vista de evaluación las

@@ -15,6 +15,7 @@
   button { font: inherit; padding: 7px 12px; border-radius: 7px; border: 1px solid #c3cfd9; background: #fff; cursor: pointer; margin: 4px 6px 4px 0; }
   button.primario { background: #0047b3; color: #fff; border-color: #0047b3; }
   button:disabled { opacity: .55; cursor: default; }
+  .diag { font-size: 12px; margin-top: 8px; }
   .paso { background: #f5f7fa; border-left: 3px solid #0047b3; padding: 8px 10px; margin-top: 10px; border-radius: 4px; }
 </style>
 </head>
@@ -25,21 +26,85 @@
 <button id="guardar" class="primario" disabled>Guardar seleccionados en Biblioteca</button>
 <button id="elegir" disabled>Agregar desde Biblioteca a este chat</button>
 <div id="aviso"></div>
+<p id="diagnostico" class="muted diag">Conectando con ChatGPT…</p>
 <div class="paso"><strong>Paso 2 (lo hace usted):</strong> para que la copia figure como <em>adjunto</em> del chat, pulse
   <strong>«+»</strong> en el cuadro de mensaje, elija <strong>Biblioteca</strong> y marque los archivos cuyo nombre empieza con su
   código SADE (por ejemplo «C2.1.2.4 - …»). También puede usar el botón «Agregar desde Biblioteca a este chat».</div>
 <script>
+/* Tarjeta MCP Apps de SADE. Conexión con el intercambio estándar (especificación MCP Apps, protocolo 2026-01-26, igual que
+   App.connect del SDK oficial @modelcontextprotocol/ext-apps): ui/initialize → ui/notifications/initialized; el resultado de
+   guardar_copias llega en ui/notifications/tool-result y las herramientas se llaman con tools/call. El guardado en la
+   Biblioteca usa window.openai.uploadFile (extensión de ChatGPT) cuando está disponible. */
 (() => {
-  const api = () => window.openai || {};
-  const state = { data: null, saved: {} };
+  const PROTOCOL = '2026-01-26';
+  const state = { data: null, saved: {}, host: null, nextId: 1, pending: new Map() };
   const $ = (id) => document.getElementById(id);
+  const openai = () => window.openai || {};
+  const log = (...args) => console.info('[SADE copias]', ...args);
+  const diag = (text, error) => { $('diagnostico').textContent = text; $('diagnostico').className = error ? 'error diag' : 'muted diag';
+    (error ? console.error : console.info)('[SADE copias]', text); };
 
+  // --- Canal estándar (postMessage con la ventana anfitriona) ---------------------------------------------------
+  function send(message) { window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*'); }
+  function request(method, params, timeout = 60000) {
+    const id = state.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { state.pending.delete(id); reject(new Error(`Sin respuesta a ${method}`)); }, timeout);
+      state.pending.set(id, { resolve, reject, timer });
+      send({ id, method, params });
+    });
+  }
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== '2.0') return;
+    if (message.id !== undefined && !message.method && state.pending.has(message.id)) {  // respuesta a una petición nuestra
+      const call = state.pending.get(message.id); state.pending.delete(message.id); clearTimeout(call.timer);
+      if (message.error) call.reject(new Error(message.error.message || JSON.stringify(message.error))); else call.resolve(message.result);
+      return;
+    }
+    if (message.method === 'ping' && message.id !== undefined) { send({ id: message.id, result: {} }); return; }
+    if (message.method === 'ui/notifications/tool-result') { log('tool-result recibido'); take(message.params && message.params.structuredContent, 'ui/notifications/tool-result'); return; }
+    if (message.method === 'ui/notifications/tool-input') { log('tool-input', message.params); return; }
+    if (message.method === 'ui/notifications/tool-cancelled') { diag('ChatGPT canceló la herramienta guardar_copias.', true); return; }
+    if (message.method === 'ui/resource-teardown' && message.id !== undefined) { send({ id: message.id, result: {} }); }
+  });
+  async function connect() {
+    take(openai().toolOutput, 'window.openai.toolOutput');  // si ChatGPT ya lo entregó, la lista aparece sin esperar
+    try {
+      const result = await request('ui/initialize', { appInfo: { name: 'sade-copias', version: '2.0.0' },
+                                                     appCapabilities: { availableDisplayModes: ['inline'] }, protocolVersion: PROTOCOL }, 15000);
+      state.host = result;
+      send({ method: 'ui/notifications/initialized', params: {} });
+      log('conectado', result && result.hostInfo, 'protocolo', result && result.protocolVersion);
+      if (!state.data) diag(`Conectado con ${(result.hostInfo && result.hostInfo.name) || 'el anfitrión'} (protocolo ${result.protocolVersion}). Esperando la lista de documentos…`);
+      reportSize();
+    } catch (error) {
+      diag(`No se completó ui/initialize: ${error.message}.${openai().toolOutput ? ' Se usa el resultado entregado por window.openai.' : ''}`, !openai().toolOutput);
+    }
+    take(openai().toolOutput, 'window.openai.toolOutput');  // compatibilidad: ChatGPT también lo expone aquí
+  }
+  function reportSize() {
+    const size = () => send({ method: 'ui/notifications/size-changed', params: { width: Math.ceil(document.documentElement.scrollWidth),
+                                                                                height: Math.ceil(document.documentElement.scrollHeight) } });
+    size();
+    if (window.ResizeObserver) new ResizeObserver(size).observe(document.body);
+  }
+  async function callTool(name, args) {
+    if (state.host) return request('tools/call', { name, arguments: args });
+    if (typeof openai().callTool === 'function') return openai().callTool(name, args);
+    throw new Error('sin canal para llamar herramientas');
+  }
+
+  // --- Lista y guardado -------------------------------------------------------------------------------------
   function restore() {
-    const widget = api().widgetState;
+    const widget = openai().widgetState;
     if (widget && widget.privateContent && widget.privateContent.saved) state.saved = widget.privateContent.saved;
   }
-  function take(output) {
-    if (output && output.archivos && !state.data) { state.data = output; restore(); render(); }
+  function take(output, source) {
+    if (!output || !output.archivos || state.data) return;
+    state.data = output; restore(); render();
+    diag(`Lista recibida por ${source}: ${output.archivos.length} documento(s).`);
   }
   function render() {
     const data = state.data;
@@ -54,35 +119,38 @@
       row.querySelector('code').textContent = file.codigo;
       row.children[2].textContent = file.nombre_copia;
       row.querySelector('input').dataset.codigo = file.codigo;
-      row.querySelector('.estado').innerHTML = done ? '<span class="ok">Guardado en Biblioteca</span>' : '<span class="muted">—</span>';
       row.querySelector('.estado').id = 'estado-' + file.codigo;
+      row.querySelector('.estado').innerHTML = done ? '<span class="ok">Guardado en Biblioteca</span>' : '<span class="muted">—</span>';
       $('filas').appendChild(row);
     }
-    const upload = typeof api().uploadFile === 'function';
+    buttons();
+  }
+  function buttons() {
+    const upload = typeof openai().uploadFile === 'function';
     $('guardar').disabled = !upload;
-    $('elegir').disabled = typeof api().selectFiles !== 'function';
-    if (!upload) $('aviso').innerHTML = '<p class="error">Esta versión de ChatGPT no ofrece guardar archivos desde una app '
+    $('elegir').disabled = typeof openai().selectFiles !== 'function';
+    $('aviso').innerHTML = upload ? '' : '<p class="error">Esta versión de ChatGPT no ofrece guardar archivos desde una app '
       + '(window.openai.uploadFile no está disponible).</p>';
   }
   function status(code, html) { const cell = $('estado-' + code); if (cell) cell.innerHTML = html; }
   async function freshLink(file) {
     // El original se recupera con obtener_documento (enlace individual de 15 minutos) en el momento de guardar.
     try {
-      const result = await api().callTool('obtener_documento', { pedido: state.data.pedido, codigo: file.codigo, forma: 'enlace' });
+      const result = await callTool('obtener_documento', { pedido: state.data.pedido, codigo: file.codigo, forma: 'enlace' });
       const data = result && (result.structuredContent || (result.content && JSON.parse(result.content[0].text)));
       if (data && data.enlace) return data.enlace;
-    } catch (error) { /* se usa el enlace entregado con la lista */ }
+    } catch (error) { log('obtener_documento no respondió; se usa el enlace de la lista', error && error.message); }
     return file.enlace;
   }
   function publish() {
     const saved = Object.entries(state.saved);
-    api().setWidgetState && api().setWidgetState({
-      modelContent: saved.length ? 'Copias guardadas en la Biblioteca de ChatGPT (el nombre empieza con el código SADE): '
-        + saved.map(([code, item]) => `${item.nombre} (fileId ${item.fileId})`).join('; ')
-        + '. Para leerlas use estas copias de la conversación; no vuelva a pedirlas a SADE.' : '',
-      privateContent: { saved: state.saved },
-      imageIds: saved.map(([, item]) => item.fileId),
-    });
+    const text = saved.length ? 'Copias guardadas en la Biblioteca de ChatGPT (el nombre empieza con el código SADE): '
+      + saved.map(([, item]) => `${item.nombre} (fileId ${item.fileId})`).join('; ')
+      + '. Para leerlas use estas copias de la conversación; no vuelva a pedirlas a SADE.' : '';
+    if (typeof openai().setWidgetState === 'function')
+      openai().setWidgetState({ modelContent: text, privateContent: { saved: state.saved }, imageIds: saved.map(([, item]) => item.fileId) });
+    if (state.host && text) request('ui/update-model-context', { content: [{ type: 'text', text }] }, 10000)
+      .catch((error) => log('ui/update-model-context no disponible', error.message));
   }
   $('guardar').onclick = async () => {
     $('guardar').disabled = true;
@@ -96,19 +164,22 @@
         const blob = await response.blob();
         status(code, 'Guardando en Biblioteca…');
         const copy = new File([blob], file.nombre_copia, { type: file.tipo || blob.type });
-        const { fileId } = await api().uploadFile(copy, { library: true });
+        const { fileId } = await openai().uploadFile(copy, { library: true });
         state.saved[code] = { fileId, nombre: file.nombre_copia };
         status(code, '<span class="ok">Guardado en Biblioteca</span>');
+        log('guardado', code, fileId);
         publish();
       } catch (error) {
-        status(code, `<span class="error">No se guardó: ${String(error && error.message || error).slice(0, 120)}</span>`);
+        const text = String((error && error.message) || error).slice(0, 160);
+        console.error('[SADE copias] no se guardó', code, error);
+        status(code, `<span class="error">No se guardó: ${text.replace(/</g, '&lt;')}</span>`);
       }
     }
     $('guardar').disabled = false;
   };
   $('elegir').onclick = async () => {
     try {
-      const files = await api().selectFiles();
+      const files = await openai().selectFiles();
       for (const file of files || []) {
         const code = (file.fileName || '').split(' - ')[0];
         state.saved[code || file.fileId] = { fileId: file.fileId, nombre: file.fileName };
@@ -116,15 +187,11 @@
       publish();
       $('aviso').innerHTML = `<p class="ok">${(files || []).length} archivo(s) de la Biblioteca agregados a este chat.</p>`;
     } catch (error) {
-      $('aviso').innerHTML = `<p class="error">No se pudo abrir la Biblioteca: ${String(error && error.message || error)}</p>`;
+      $('aviso').innerHTML = `<p class="error">No se pudo abrir la Biblioteca: ${String((error && error.message) || error)}</p>`;
     }
   };
-  take(api().toolOutput);
-  window.addEventListener('openai:set_globals', () => take(api().toolOutput));
-  window.addEventListener('message', (event) => {  // estándar MCP Apps
-    const message = event.data || {};
-    if (message.method === 'ui/notifications/tool-result') take(message.params && message.params.structuredContent);
-  });
+  window.addEventListener('openai:set_globals', () => { take(openai().toolOutput, 'window.openai'); if (state.data) buttons(); });
+  connect();
 })();
 </script>
 </body>
