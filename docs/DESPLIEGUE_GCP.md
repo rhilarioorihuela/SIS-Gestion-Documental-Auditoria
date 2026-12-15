@@ -17,6 +17,11 @@ gcloud compute ssh sade@sade-servidor $O
 
 ## Actualizar el servidor con la rama actual
 
+**Forma corta (Windows, PowerShell):** con los cambios guardados en un commit, `.\scripts\desplegar.ps1`. Verifica que
+el servidor esté encendido, copia el código, respalda la base, reconstruye y muestra la salud de la API.
+
+**Paso a paso:**
+
 1. En el equipo de desarrollo, con los cambios ya guardados en un commit:
 
 ```bash
