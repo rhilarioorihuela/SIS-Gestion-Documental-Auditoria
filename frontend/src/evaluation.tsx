@@ -38,7 +38,7 @@ ${related.length ? related.join('\n') : '- Ninguno aún.'}
 B y C) Los demás archivos del pedido (sin relacionar o de otros numerales): los lista indice_punto.
 
 FASE 1 · COPIAS EN ESTE CHAT (solo si aún no están adjuntas)
-1) Si los documentos del grupo A no están adjuntos en este chat, usa guardar_copias con pedido = ${pedido} y punto = ${point.numeral}, y DETENTE hasta que te escriba «listo» (yo pulsaré «Guardar y usar en este chat»; si no quedan adjuntas, las agregaré con «+» → Biblioteca). Si te escribo «sin copias», sigue leyendo los originales en SADE.
+1) Si los documentos del grupo A no están adjuntos en este chat, usa guardar_copias con pedido = ${pedido} y punto = ${point.numeral}, y DETENTE hasta que te escriba «listo» (yo pulsaré «Guardar seleccionados en Biblioteca» y las agregaré al chat con «+» → Biblioteca). Si te escribo «sin copias», sigue leyendo los originales en SADE.
 
 FASE 2 · EVALUACIÓN (sé eficiente)
 2) Desglosa lo pedido en 3 a 8 elementos verificables (documento, periodo o años, versión o modificación, acto de aprobación, formato, unidad).

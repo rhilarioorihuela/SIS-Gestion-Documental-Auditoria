@@ -115,8 +115,8 @@ TOOLS = [
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
     {"name": "guardar_copias", "title": "Guardar copias en ChatGPT",
      "description": "Muestra al auditor una tarjeta con los originales elegidos (por 'codigos' o los relacionados con un "
-                    "'punto') para guardarlos como copia en su Biblioteca de ChatGPT y usarlos en el chat con el botón «Guardar "
-                    "y usar en este chat»; cada copia se llama «<código SADE> - <nombre original>». Úselo cuando el auditor pida "
+                    "'punto') para guardarlos como copia en su Biblioteca de ChatGPT con el botón «Guardar seleccionados en "
+                    "Biblioteca» (un clic para el lote); cada copia se llama «<código SADE> - <nombre original>». Úselo cuando el auditor pida "
                     "conservar copias. Una vez que la copia esté en la conversación, léala desde ahí sin volver a SADE.",
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["pedido"], "properties": {
          "pedido": PEDIDO,

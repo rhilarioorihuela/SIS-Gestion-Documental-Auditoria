@@ -10,42 +10,46 @@
   td, th { padding: 6px 4px; border-bottom: 1px solid #e4e7eb; text-align: left; vertical-align: top; }
   th { font-size: 12px; color: #52606d; font-weight: 600; }
   code { font-size: 12px; }
-  .estado { font-size: 12px; white-space: nowrap; }
-  .ok { color: #1e7e34; } .error { color: #c0261b; } .muted { color: #7b8794; }
+  .estado { font-size: 12px; }
+  .ok { color: #1e7e34; } .pendiente { color: #9a6700; } .error { color: #c0261b; } .muted { color: #7b8794; }
   button { font: inherit; padding: 7px 12px; border-radius: 7px; border: 1px solid #c3cfd9; background: #fff; cursor: pointer; margin: 4px 6px 4px 0; }
   button.primario { background: #0047b3; color: #fff; border-color: #0047b3; }
-  button.enlace { border: 0; background: none; color: #0047b3; text-decoration: underline; padding: 7px 4px; }
-  .pasos { font-size: 12px; line-height: 1.5; }
   button:disabled { opacity: .55; cursor: default; }
+  label.opcion { font-size: 12px; color: #52606d; margin-left: 4px; }
   .diag { font-size: 12px; margin-top: 8px; }
-  .paso { background: #f5f7fa; border-left: 3px solid #0047b3; padding: 8px 10px; margin-top: 10px; border-radius: 4px; }
+  .paso { background: #f5f7fa; border-left: 3px solid #0047b3; padding: 8px 10px; margin-top: 10px; border-radius: 4px; font-size: 13px; }
+  [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<h1>SADE · Copias de documentos en ChatGPT</h1>
+<h1>SADE · Copias de documentos en la Biblioteca de ChatGPT</h1>
 <p id="pedido">Cargando…</p>
 <table><thead><tr><th></th><th>Código SADE</th><th>Nombre de la copia</th><th>MB</th><th>Estado</th></tr></thead><tbody id="filas"></tbody></table>
-<button id="guardar" class="primario" disabled>Guardar y usar en este chat</button>
-<button id="elegir" class="enlace" disabled>Elegir copias ya guardadas en la Biblioteca</button>
+<button id="guardar" class="primario" disabled>Guardar seleccionados en Biblioteca</button>
+<button id="reintentar" hidden>Reintentar solo los fallidos</button>
+<button id="verificar" hidden>Verificar en Biblioteca</button>
+<label class="opcion"><input type="checkbox" id="marcar" checked> Marcar el lote en el nombre</label>
 <div id="aviso"></div>
 <p id="diagnostico" class="muted diag">Conectando con ChatGPT…</p>
-<div class="paso">«Guardar y usar en este chat» hace, en un solo clic: (1) descarga el original de SADE, (2) lo guarda en su
-  Biblioteca de ChatGPT con el código SADE en el nombre y (3) envía al chat un mensaje con la copia. Cada fila informa lo que
-  ChatGPT confirmó en cada paso. Si la copia no se ve como adjunto del mensaje, agréguela con <strong>«+»</strong> →
-  <strong>Biblioteca</strong>.</div>
+<div class="paso"><strong>Qué significa cada estado.</strong> <span class="pendiente">Carga aceptada</span>: ChatGPT recibió el archivo y
+  devolvió su identificador (fileId); eso no prueba que quede en la Biblioteca, porque la app no tiene una función documentada
+  para listarla. <span class="ok">Visible en Biblioteca</span>: usted lo eligió en el selector de la Biblioteca con «Verificar en
+  Biblioteca». <span class="error">Error</span>: la descarga de SADE o la carga en ChatGPT falló; use «Reintentar solo los
+  fallidos».</div>
 <script>
-/* Tarjeta MCP Apps de SADE. Conexión con el intercambio estándar (especificación MCP Apps, protocolo 2026-01-26, igual que
-   App.connect del SDK oficial @modelcontextprotocol/ext-apps): ui/initialize → ui/notifications/initialized; el resultado de
-   guardar_copias llega en ui/notifications/tool-result y las herramientas se llaman con tools/call. El guardado en la
-   Biblioteca usa window.openai.uploadFile (extensión de ChatGPT) cuando está disponible. */
+/* Tarjeta MCP Apps de SADE (protocolo 2026-01-26, como App.connect del SDK oficial @modelcontextprotocol/ext-apps):
+   ui/initialize → ui/notifications/initialized; la lista llega en ui/notifications/tool-result; tools/call para pedir a SADE
+   el enlace vigente de cada original. Biblioteca: window.openai.uploadFile(archivo, { library: true }) guarda y
+   window.openai.selectFiles() (selector de la Biblioteca, elegido por el usuario) es la única verificación documentada. */
 (() => {
   const PROTOCOL = '2026-01-26';
-  const state = { data: null, saved: {}, host: null, nextId: 1, pending: new Map() };
+  const state = { data: null, rows: {}, lot: '', host: null, nextId: 1, pending: new Map(), busy: false };
   const $ = (id) => document.getElementById(id);
   const openai = () => window.openai || {};
   const log = (...args) => console.info('[SADE copias]', ...args);
   const diag = (text, error) => { $('diagnostico').textContent = text; $('diagnostico').className = error ? 'error diag' : 'muted diag';
     (error ? console.error : console.info)('[SADE copias]', text); };
+  const escape = (text) => String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
 
   // --- Canal estándar (postMessage con la ventana anfitriona) ---------------------------------------------------
   function send(message) { window.parent.postMessage({ jsonrpc: '2.0', ...message }, '*'); }
@@ -75,7 +79,7 @@
   async function connect() {
     take(openai().toolOutput, 'window.openai.toolOutput');  // si ChatGPT ya lo entregó, la lista aparece sin esperar
     try {
-      const result = await request('ui/initialize', { appInfo: { name: 'sade-copias', version: '3.0.0' },
+      const result = await request('ui/initialize', { appInfo: { name: 'sade-copias', version: '4.0.0' },
                                                      appCapabilities: { availableDisplayModes: ['inline'] }, protocolVersion: PROTOCOL }, 15000);
       state.host = result;
       send({ method: 'ui/notifications/initialized', params: {} });
@@ -99,45 +103,86 @@
     throw new Error('sin canal para llamar herramientas');
   }
 
-  // --- Lista y guardado -------------------------------------------------------------------------------------
+  // --- Estado por archivo (se conserva en widgetState para volver a mostrarlo) -----------------------------------
+  // fase: espera | trabajando | aceptada | visible | error
   function restore() {
-    const widget = openai().widgetState;
-    if (widget && widget.privateContent && widget.privateContent.saved) state.saved = widget.privateContent.saved;
+    const saved = openai().widgetState && openai().widgetState.privateContent;
+    if (saved && saved.rows) { state.rows = saved.rows; state.lot = saved.lot || ''; }
+  }
+  function persist() {
+    const accepted = Object.entries(state.rows).filter(([, row]) => row.fileId);
+    const text = accepted.length ? `Lote ${state.lot} de copias de SADE: `
+      + accepted.map(([code, row]) => `${row.nombre} (fileId ${row.fileId}; ${row.fase === 'visible' ? 'visible en la Biblioteca' : 'carga aceptada, sin verificar en la Biblioteca'})`).join('; ')
+      + '. Para usarlas en otro chat, agréguelas desde la Biblioteca con «+».' : '';
+    if (typeof openai().setWidgetState === 'function')
+      openai().setWidgetState({ modelContent: text, privateContent: { rows: state.rows, lot: state.lot } });
+    if (state.host && text) request('ui/update-model-context', { content: [{ type: 'text', text }] }, 10000)
+      .catch((error) => log('ui/update-model-context no disponible', error.message));
   }
   function take(output, source) {
     if (!output || !output.archivos || state.data) return;
     state.data = output; restore(); render();
-    diag(`Lista recibida por ${source}: ${output.archivos.length} documento(s).`);
+    diag(`Lista recibida por ${source}: ${output.archivos.length} documento(s). ${libraryNote()}`);
+  }
+  function libraryNote() {
+    if (typeof openai().uploadFile !== 'function') return 'Esta versión de ChatGPT no ofrece window.openai.uploadFile: la app no puede guardar copias.';
+    return typeof openai().selectFiles === 'function'
+      ? 'Biblioteca disponible para la app (selectFiles presente).'
+      : 'La app no ve la Biblioteca (selectFiles ausente): según la documentación de ChatGPT la Biblioteca puede no estar disponible '
+        + 'para todos los usuarios; en ese caso { library: true } no la usa y la carga no se puede verificar desde la app.';
+  }
+  function copyName(file) {
+    if (!$('marcar').checked || !state.lot) return file.nombre_copia;
+    const dot = file.nombre_copia.lastIndexOf('.');
+    const tag = ` [lote ${state.lot}]`;
+    return dot > 0 ? file.nombre_copia.slice(0, dot) + tag + file.nombre_copia.slice(dot) : file.nombre_copia + tag;
   }
   function render() {
     const data = state.data;
     $('pedido').textContent = `Pedido ${data.pedido}${data.punto ? ' · numeral ' + data.punto : ''}: ${data.archivos.length} documento(s). `
-      + 'Marque los que desea conservar como copia en ChatGPT.';
+      + 'Marque los que desea guardar y pulse el botón una vez.';
     $('filas').innerHTML = '';
     for (const file of data.archivos) {
-      const done = state.saved[file.codigo];
-      const row = document.createElement('tr');
-      row.innerHTML = `<td><input type="checkbox" ${done ? '' : 'checked'}></td><td><code></code></td><td></td>`
+      const row = state.rows[file.codigo];
+      const tr = document.createElement('tr');
+      tr.innerHTML = `<td><input type="checkbox" ${row && row.fileId ? '' : 'checked'}></td><td><code></code></td><td class="nombre"></td>`
         + `<td>${(file.bytes / 1048576).toFixed(1)}</td><td class="estado"></td>`;
-      row.querySelector('code').textContent = file.codigo;
-      row.children[2].textContent = file.nombre_copia;
-      row.querySelector('input').dataset.codigo = file.codigo;
-      row.querySelector('.estado').id = 'estado-' + file.codigo;
-      row.querySelector('.estado').innerHTML = done ? '<span class="ok">Guardado en Biblioteca</span>' : '<span class="muted">—</span>';
-      $('filas').appendChild(row);
+      tr.querySelector('code').textContent = file.codigo;
+      tr.querySelector('.nombre').textContent = (row && row.nombre) || file.nombre_copia;
+      tr.querySelector('input').dataset.codigo = file.codigo;
+      tr.querySelector('.estado').id = 'estado-' + file.codigo;
+      $('filas').appendChild(tr);
+      paint(file.codigo);
     }
     buttons();
   }
+  function paint(code) {
+    const row = state.rows[code];
+    const cell = $('estado-' + code);
+    if (!cell) return;
+    const id = row && row.fileId ? `<br><span class="muted">fileId ${escape(row.fileId)}</span>` : '';
+    cell.innerHTML = !row ? '<span class="muted">—</span>'
+      : row.fase === 'trabajando' ? escape(row.detalle || 'Procesando…')
+      : row.fase === 'aceptada' ? `<span class="pendiente">Carga aceptada · pendiente de verificación en Biblioteca</span>${id}`
+      : row.fase === 'visible' ? `<span class="ok">Visible en Biblioteca</span>${id}`
+      : row.fase === 'error' ? `<span class="error">Error: ${escape(row.detalle || '')}</span>`
+      : '<span class="muted">—</span>';
+    const name = cell.parentElement && cell.parentElement.querySelector('.nombre');
+    if (name && row && row.nombre) name.textContent = row.nombre;
+  }
+  function set(code, values) { state.rows[code] = { ...(state.rows[code] || {}), ...values }; paint(code); }
   function buttons() {
     const upload = typeof openai().uploadFile === 'function';
-    $('guardar').disabled = !upload;
-    $('elegir').disabled = typeof openai().selectFiles !== 'function';
+    const failed = Object.values(state.rows).some((row) => row.fase === 'error');
+    const accepted = Object.values(state.rows).some((row) => row.fase === 'aceptada');
+    $('guardar').disabled = !upload || state.busy;
+    $('reintentar').hidden = !failed; $('reintentar').disabled = state.busy;
+    $('verificar').hidden = !(accepted && typeof openai().selectFiles === 'function'); $('verificar').disabled = state.busy;
     $('aviso').innerHTML = upload ? '' : '<p class="error">Esta versión de ChatGPT no ofrece guardar archivos desde una app '
       + '(window.openai.uploadFile no está disponible).</p>';
   }
-  function status(code, html) { const cell = $('estado-' + code); if (cell) cell.innerHTML = html; }
   async function freshLink(file) {
-    // El original se recupera con obtener_documento (enlace individual de 15 minutos) en el momento de guardar.
+    // Enlace individual de SADE (15 minutos) pedido a obtener_documento justo antes de descargar cada archivo.
     try {
       const result = await callTool('obtener_documento', { pedido: state.data.pedido, codigo: file.codigo, forma: 'enlace' });
       const data = result && (result.structuredContent || (result.content && JSON.parse(result.content[0].text)));
@@ -145,105 +190,55 @@
     } catch (error) { log('obtener_documento no respondió; se usa el enlace de la lista', error && error.message); }
     return file.enlace;
   }
-  function publish() {
-    const saved = Object.entries(state.saved);
-    const text = saved.length ? 'Copias guardadas en la Biblioteca de ChatGPT (el nombre empieza con el código SADE): '
-      + saved.map(([, item]) => `${item.nombre} (fileId ${item.fileId})`).join('; ')
-      + '. Para leerlas use estas copias de la conversación; no vuelva a pedirlas a SADE.' : '';
-    if (typeof openai().setWidgetState === 'function')
-      openai().setWidgetState({ modelContent: text, privateContent: { saved: state.saved }, imageIds: saved.map(([, item]) => item.fileId) });
-    if (state.host && text) request('ui/update-model-context', { content: [{ type: 'text', text }] }, 10000)
-      .catch((error) => log('ui/update-model-context no disponible', error.message));
-  }
-  // Un solo clic: original de SADE → Biblioteca (uploadFile) → mensaje al chat con la copia (ui/message). Cada paso informa
-  // solo lo que ChatGPT confirmó; nada se da por adjunto si ChatGPT no lo dice.
-  function messageModes() {
-    const caps = state.host && state.host.hostCapabilities && state.host.hostCapabilities.message;
-    return caps || null;
-  }
-  async function copyUrl(fileId) {
-    if (typeof openai().getFileDownloadUrl !== 'function') return null;
-    try { const { downloadUrl } = await openai().getFileDownloadUrl({ fileId }); return downloadUrl || null; }
-    catch (error) { log('getFileDownloadUrl falló', error && error.message); return null; }
-  }
-  async function sendToChat(files) {
-    const modes = messageModes();
-    const names = files.map((item) => item.nombre).join(', ');
-    const text = `Uso en este chat la copia guardada en mi Biblioteca de ChatGPT: ${names}. Léela desde esta copia, sin usar el conector SADE.`;
-    if (state.host && modes) {
-      const content = [{ type: 'text', text }];
-      for (const item of files) {
-        const block = { name: item.nombre, mimeType: item.tipo, _meta: { 'openai/fileId': item.fileId, 'sade/codigo': item.codigo } };
-        if (modes.resourceLink && item.url) content.push({ type: 'resource_link', uri: item.url, ...block });
-        else if (modes.resource && item.url) content.push({ type: 'resource', resource: { uri: item.url, mimeType: item.tipo, text: item.nombre }, _meta: block._meta });
-      }
-      const blocks = content.length - 1;
-      const result = await request('ui/message', { role: 'user', content }, 30000);
-      if (result && result.isError) throw new Error('ChatGPT rechazó el mensaje (isError)');
-      const why = !(modes.resourceLink || modes.resource)
-        ? `no admite recursos en mensajes (capacidades: ${Object.keys(modes).join(', ') || 'ninguna'})`
-        : 'getFileDownloadUrl no entregó el enlace de la copia';
-      return `ChatGPT aceptó el mensaje (ui/message) con ${blocks} recurso(s)` + (blocks ? '' : ` — ${why}; se envió solo el texto`);
-    }
-    if (typeof openai().sendFollowUpMessage === 'function') {
-      await openai().sendFollowUpMessage({ prompt: text });
-      return 'Mensaje de texto enviado con sendFollowUpMessage (ChatGPT no declaró ui/message): sin recurso adjunto';
-    }
-    throw new Error('ChatGPT no ofrece enviar mensajes desde la app');
-  }
-  $('guardar').onclick = async () => {
-    $('guardar').disabled = true;
-    const chosen = [...document.querySelectorAll('#filas input:checked')].map((box) => box.dataset.codigo);
-    const ready = [];
-    for (const code of chosen) {
-      const file = state.data.archivos.find((entry) => entry.codigo === code);
-      try {
-        status(code, '1/3 Descargando de SADE…');
-        const response = await fetch(await freshLink(file));
-        if (!response.ok) throw new Error(`SADE respondió ${response.status}`);
-        const blob = await response.blob();
-        status(code, '2/3 Guardando en Biblioteca…');
-        const copy = new File([blob], file.nombre_copia, { type: file.tipo || blob.type });
-        const { fileId } = await openai().uploadFile(copy, { library: true });
-        const item = { codigo: code, fileId, nombre: file.nombre_copia, tipo: file.tipo, url: await copyUrl(fileId) };
-        state.saved[code] = { fileId, nombre: file.nombre_copia };
-        ready.push(item);
-        status(code, `<span class="ok">Guardado en Biblioteca (fileId ${fileId})</span>`
-          + `<br><span class="muted">${item.url ? 'Enlace de la copia en ChatGPT: sí' : 'Enlace de la copia en ChatGPT: no disponible'}</span>`);
-        log('guardado', code, fileId, 'enlace de la copia', Boolean(item.url));
-      } catch (error) {
-        console.error('[SADE copias] no se guardó', code, error);
-        status(code, `<span class="error">No se guardó: ${String((error && error.message) || error).slice(0, 160).replace(/</g, '&lt;')}</span>`);
-      }
-    }
-    if (ready.length) {
-      publish();
-      let outcome;
-      try { outcome = `<span class="ok">3/3 ${await sendToChat(ready)}</span>`; }
-      catch (error) { outcome = `<span class="error">3/3 No se envió al chat: ${String((error && error.message) || error).replace(/</g, '&lt;')}</span>`; }
-      for (const item of ready) { const cell = $('estado-' + item.codigo); if (cell) cell.innerHTML += `<br>${outcome}`; }
-      log('resultado del envío', outcome.replace(/<[^>]+>/g, ''));
-      reportResult(ready, outcome.replace(/<[^>]+>/g, ''));
-    }
-    $('guardar').disabled = false;
-  };
-  function reportResult(ready, outcome) {
-    const modes = messageModes();
-    diag(`Anfitrión: ${(state.host && state.host.hostInfo && state.host.hostInfo.name) || 'sin ui/initialize'} · ui/message: `
-      + `${modes ? Object.keys(modes).join(', ') || 'sin modalidades' : 'no declarado'} · ${outcome}`);
-  }
-  $('elegir').onclick = async () => {
+  async function saveOne(file) {
+    const name = copyName(file);
+    set(file.codigo, { fase: 'trabajando', detalle: 'Descargando de SADE…', nombre: name, fileId: null });
     try {
-      const files = await openai().selectFiles();
-      for (const file of files || []) {
-        const code = (file.fileName || '').split(' - ')[0];
-        state.saved[code || file.fileId] = { fileId: file.fileId, nombre: file.fileName };
-      }
-      publish();
-      $('aviso').innerHTML = `<p class="ok">${(files || []).length} archivo(s) elegidos en la Biblioteca y autorizados para esta app; `
-        + 'se informaron al modelo como contexto. Esto no los adjunta al mensaje: para eso use «+» → Biblioteca.</p>';
+      const response = await fetch(await freshLink(file));
+      if (!response.ok) throw new Error(`SADE respondió HTTP ${response.status}`);
+      const blob = await response.blob();
+      set(file.codigo, { detalle: 'Cargando en ChatGPT…' });
+      const result = await openai().uploadFile(new File([blob], name, { type: file.tipo || blob.type }), { library: true });
+      if (!result || !result.fileId) throw new Error('ChatGPT no devolvió fileId');
+      set(file.codigo, { fase: 'aceptada', fileId: result.fileId, detalle: '', bytes: blob.size, lote: state.lot });
+      log('carga aceptada', file.codigo, result.fileId, name);
     } catch (error) {
-      $('aviso').innerHTML = `<p class="error">No se pudo abrir la Biblioteca: ${String((error && error.message) || error)}</p>`;
+      console.error('[SADE copias] error', file.codigo, error);
+      set(file.codigo, { fase: 'error', detalle: String((error && error.message) || error).slice(0, 200) });
+    }
+  }
+  async function run(codes) {
+    if (!codes.length) return;
+    state.busy = true; buttons();
+    for (const code of codes) await saveOne(state.data.archivos.find((entry) => entry.codigo === code));  // uno tras otro
+    state.busy = false; persist(); buttons();
+    const rows = Object.values(state.rows);
+    const count = (fase) => rows.filter((row) => row.fase === fase).length;
+    diag(`Lote ${state.lot}: ${count('aceptada')} carga(s) aceptada(s), ${count('visible')} visible(s) en Biblioteca, `
+      + `${count('error')} con error. ${libraryNote()}`, count('error') > 0);
+  }
+  $('guardar').onclick = () => {
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    state.lot = `${pad(now.getDate())}${pad(now.getMonth() + 1)}-${pad(now.getHours())}${pad(now.getMinutes())}`;
+    run([...document.querySelectorAll('#filas input:checked')].map((box) => box.dataset.codigo));
+  };
+  $('reintentar').onclick = () => run(Object.keys(state.rows).filter((code) => state.rows[code].fase === 'error'));
+  $('verificar').onclick = async () => {
+    // Única verificación documentada: el usuario elige en el selector de la Biblioteca las copias de este lote.
+    try {
+      const files = (await openai().selectFiles()) || [];
+      let found = 0;
+      for (const [code, row] of Object.entries(state.rows)) {
+        if (row.fase !== 'aceptada' && row.fase !== 'visible') continue;
+        const hit = files.find((file) => file.fileId === row.fileId || file.fileName === row.nombre);
+        if (hit) { set(code, { fase: 'visible', bibliotecaId: hit.fileId }); found++; }
+      }
+      persist(); buttons();
+      $('aviso').innerHTML = `<p class="${found ? 'ok' : 'pendiente'}">Selector de la Biblioteca: ${files.length} archivo(s) elegido(s); `
+        + `${found} corresponden a copias de este lote. Las que no eligió siguen pendientes de verificación.</p>`;
+    } catch (error) {
+      $('aviso').innerHTML = `<p class="error">No se pudo abrir el selector de la Biblioteca: ${escape((error && error.message) || error)}</p>`;
     }
   };
   window.addEventListener('openai:set_globals', () => { take(openai().toolOutput, 'window.openai'); if (state.data) buttons(); });

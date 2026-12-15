@@ -1,5 +1,14 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: lote en la Biblioteca con estados verificables
+
+- Edge (Playwright) con anfitrión simulado y los siete PDF del numeral 2 de C1.1.2 (C2.1.2.2, .11 a .16): un clic los procesa
+  uno por uno con `{ library: true }` y nombres «<código> - <nombre> [lote ddmm-hhmm].pdf»; un 403 simulado de SADE en
+  C2.1.2.13 queda en «Error: SADE respondió HTTP 403»; «Reintentar solo los fallidos» descarga y carga solo ese; «Verificar en
+  Biblioteca» marca «Visible» solo las copias elegidas en el selector (por fileId o nombre) y el resto queda «pendiente de
+  verificación». Sin errores de página. `pytest tests`: **39 aprobadas**.
+- Sesión real (Biblioteca, chat nuevo y lectura de una página por PDF): pendiente.
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: botón «Guardar y usar en este chat»
 
 - Edge (Playwright) con anfitrión simulado y C2.1.2.14 (5,9 MB en el servidor): con `message: { text, resourceLink }` se guarda

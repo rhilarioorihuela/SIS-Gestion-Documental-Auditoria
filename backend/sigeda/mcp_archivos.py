@@ -414,8 +414,8 @@ def tool_original(ctx, session, letter, args, documents):
     return {"content": content, "structuredContent": details, "isError": False}
 
 
-# --- Copias en ChatGPT (tarjeta «Guardar y usar en este chat») -------------------------------------------------
-WIDGET_URI = "ui://sade/copias-v3.html"  # cambie la versión al modificar la tarjeta (ChatGPT la guarda en caché)
+# --- Copias en ChatGPT (tarjeta «Guardar seleccionados en Biblioteca») ------------------------------------------
+WIDGET_URI = "ui://sade/copias-v4.html"  # cambie la versión al modificar la tarjeta (ChatGPT la guarda en caché)
 WIDGET_MIME = "text/html;profile=mcp-app"
 MAX_COPIES = 20
 MAX_COPY_BYTES = 500 * 1024 * 1024  # ChatGPT admite hasta 512 MB por archivo
@@ -480,9 +480,9 @@ def tool_copies(ctx, session, letter, args, documents):
             "problemas": problems}
     text = (f"Se preparó la tarjeta con {len(files)} documento(s): "
             + ", ".join(f"{entry['codigo']} → «{entry['nombre_copia']}»" for entry in files)
-            + ". El auditor debe pulsar «Guardar y usar en este chat» en la tarjeta: guarda cada original en su Biblioteca "
-            "de ChatGPT y envía al chat un mensaje con la copia. Si la copia no figura como adjunto, el auditor la agrega "
-            "con «+» → Biblioteca. Cuando una copia ya esté en la conversación, léala desde ahí y no vuelva a pedirla a SADE."
+            + ". El auditor debe pulsar «Guardar seleccionados en Biblioteca» en la tarjeta (un clic para todo el lote); la "
+            "tarjeta informa por archivo «Carga aceptada», «Visible en Biblioteca» o «Error». Para usar las copias en un chat, "
+            "el auditor las agrega desde la Biblioteca con «+». Cuando una copia ya esté en la conversación, léala desde ahí y no vuelva a pedirla a SADE."
             + (" Problemas: " + " ".join(problems) if problems else ""))
     return {"content": [{"type": "text", "text": text}], "structuredContent": data, "isError": False}
 
