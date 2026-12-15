@@ -1,5 +1,14 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: visor en el servidor y límite de 750 MB
+
+- Visor: en el servidor la política CSP del nginx (`default-src 'self'`) bloqueaba el iframe `blob:` del visor («Este
+  contenido está bloqueado»). Reproducido en Edge con un PDF sintético y la misma cabecera; con `frame-src 'self' blob:` e
+  `img-src blob:` el PDF se muestra.
+- Límite por archivo: 750 MB en la API (`MAX_UPLOAD_MB`, aviso «supera el límite de 750 MB»), nginx (760m), Caddy local y en la
+  nube (760MB; antes 70MB, que cortaba los anexos grandes en el servidor) y `.env` del servidor al desplegar. La pantalla avisa
+  antes de subir un archivo mayor. `pytest tests` (API :8001, base `sigeda_test`): **37 aprobadas**; `npm run build` correcto.
+
 ## Versión 0.3 (en desarrollo) — 11 de diciembre de 2026: anexos y puntos (fase 2)
 
 - Archivos posteriores: `test_annex_files_later` (agregar con código siguiente, recuperar carpeta sin duplicar, reemplazo que

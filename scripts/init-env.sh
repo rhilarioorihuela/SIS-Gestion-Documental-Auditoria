@@ -25,7 +25,7 @@ API_WORKERS=2
 FRONTEND_PORT=3000
 SIGEDA_HOST=${host}
 OCR_LANGUAGE=spa
-MAX_UPLOAD_MB=64
+MAX_UPLOAD_MB=750
 # Integraciones externas: deshabilitadas hasta contar con autorización explícita.
 OPENAI_API_KEY=
 GOOGLE_DRIVE_ACCESS_TOKEN=

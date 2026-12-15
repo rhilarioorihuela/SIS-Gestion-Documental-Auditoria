@@ -32,8 +32,10 @@ LOCKOUT_MINUTES = int(os.environ.get("LOCKOUT_MINUTES", "15"))
 REDIS_URL = os.environ.get("REDIS_URL", "redis://127.0.0.1:6379/0")
 CELERY_ALWAYS_EAGER = flag("CELERY_ALWAYS_EAGER")
 STORAGE = Path(os.environ.get("STORAGE_DIR", "data/storage")).resolve()
-# Expedientes de contratación u obra (valorizaciones) llegan en PDF de cientos de MB: se guardan completos.
-MAX_UPLOAD = int(os.environ.get("MAX_UPLOAD_MB", "2048")) * 1024 * 1024
+# Expedientes de contratación u obra (valorizaciones) llegan en PDF de cientos de MB: se guardan completos hasta el
+# límite acordado con el usuario (750 MB por archivo, para no llenar el disco del servidor).
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "750"))
+MAX_UPLOAD = MAX_UPLOAD_MB * 1024 * 1024
 DB_POOL_SIZE = int(os.environ.get("DB_POOL_SIZE", "10"))
 
 engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_size=DB_POOL_SIZE, max_overflow=DB_POOL_SIZE,

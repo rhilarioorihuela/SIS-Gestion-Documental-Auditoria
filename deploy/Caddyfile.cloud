@@ -14,7 +14,7 @@
 		-Server
 	}
 	request_body {
-		max_size 70MB
+		max_size 760MB
 	}
 	# Conexión de ChatGPT (servidor MCP de solo lectura y propuestas; cada auditoría tiene su dirección con clave).
 	handle /mcp/* {

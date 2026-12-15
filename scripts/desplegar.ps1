@@ -28,6 +28,12 @@ if (git -C $root status --porcelain) {
     Write-Warning 'Hay cambios sin guardar en un commit: solo se publica lo guardado en el último commit.'
 }
 $state = & $gcloud compute instances describe sade-servidor --project=$project --zone=$zone --format='value(status)' 2>$null
+if (-not $state) {
+    # Sin respuesta: casi siempre es la sesión de Google Cloud vencida (no el servidor apagado).
+    Write-Host 'No se pudo consultar el servidor: la sesión de Google Cloud venció o no hay conexión.'
+    Write-Host 'Inicie sesión con: gcloud auth login   (y vuelva a ejecutar este script)'
+    exit 1
+}
 if ($state -ne 'RUNNING') {
     Write-Host "El servidor está apagado ($state). Se enciende solo de lunes a viernes de 8 a. m. a 8 p. m."
     Write-Host "Para encenderlo ahora: gcloud compute instances start sade-servidor --project=$project --zone=$zone"

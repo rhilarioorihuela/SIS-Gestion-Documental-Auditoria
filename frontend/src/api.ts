@@ -184,19 +184,35 @@ export type Downloader = (path: string, filename: string) => Promise<void>;
 /** Obtiene un archivo protegido (con la sesión) como Blob, para verlo o guardarlo. */
 export type FileFetcher = (path: string) => Promise<Blob>;
 
+/** Límite por archivo acordado con el usuario (igual que MAX_UPLOAD_MB en el servidor): evita llenar el disco. */
+export const MAX_UPLOAD_MB = 750;
+const TOO_LARGE = `El archivo supera el límite de ${MAX_UPLOAD_MB} MB por archivo. Divídalo (por ejemplo, el PDF por tomos) y súbalo en partes.`;
+
+/** Mensaje del servidor; si el rechazo viene del proxy (sin JSON), uno en español según el código. */
+async function failure(response: Response, fallback: string) {
+  const data = await response.json().catch(() => null);
+  if (typeof data?.detail === 'string') return new Error(data.detail);
+  return new Error(response.status === 413 ? TOO_LARGE : fallback);
+}
+
 export function client(token: string, onExpired: () => void): Client {
   return async <T,>(path: string, options: RequestInit = {}): Promise<T> => {
     const response = await request(path, token, options);
     if (response.status === 401 && token) onExpired();
-    if (!response.ok) {
-      const data = await response.json().catch(() => null);
-      throw new Error(typeof data?.detail === 'string' ? data.detail : 'No se pudo completar la operación.');
-    }
+    if (!response.ok) throw await failure(response, 'No se pudo completar la operación.');
     return response.json() as Promise<T>;
   };
 }
 
 function request(path: string, token: string, options: RequestInit) {
+  // Se avisa antes de enviar: así el auditor no espera la subida completa de un archivo que se rechazará.
+  if (options.body instanceof FormData) {
+    for (const value of options.body.values()) {
+      if (value instanceof File && value.size > MAX_UPLOAD_MB * 1024 * 1024) {
+        return Promise.reject(new Error(`«${value.name}»: ${TOO_LARGE}`));
+      }
+    }
+  }
   const headers = new Headers(options.headers);
   if (token) headers.set('Authorization', `Bearer ${token}`);
   if (typeof options.body === 'string') headers.set('Content-Type', 'application/json');
@@ -230,10 +246,7 @@ export function fileFetcher(token: string, onExpired: () => void): FileFetcher {
   return async (path) => {
     const response = await request(path, token, {});
     if (response.status === 401) onExpired();
-    if (!response.ok) {
-      const data = await response.json().catch(() => null);
-      throw new Error(typeof data?.detail === 'string' ? data.detail : 'No fue posible obtener el archivo.');
-    }
+    if (!response.ok) throw await failure(response, 'No fue posible obtener el archivo.');
     return response.blob();
   };
 }

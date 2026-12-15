@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
 from . import models as m
-from .config import MAX_UPLOAD, STORAGE
+from .config import MAX_UPLOAD, MAX_UPLOAD_MB, STORAGE
 
 
 class LocalStorage:
@@ -34,7 +34,7 @@ class LocalStorage:
                 for block in iter(lambda: stream.read(1024 * 1024), b""):
                     size += len(block)
                     if size > limit:
-                        raise HTTPException(413, "El archivo excede el tamaño permitido.")
+                        raise HTTPException(413, f"El archivo supera el límite de {MAX_UPLOAD_MB} MB por archivo.")
                     digest.update(block)
                     target.write(block)
             if size == 0:
