@@ -8,7 +8,7 @@ from pydantic import Field
 from sqlalchemy import delete, select, text
 
 from . import models as m, schemas as s
-from .security import Account, Scope, account, managed, session, set_scope, viewer
+from .security import CHIEF_ROLES, Account, Scope, account, managed, session, set_scope, viewer
 from .workflow import Access, api, audits, log, row
 
 Person = Annotated[Account, Depends(account)]
@@ -79,9 +79,10 @@ def next_code(db, year):
 
 
 # --- Auditorías --------------------------------------------------------------------------------
-def audit_view(audit, role):
+def audit_view(audit, role, is_admin=False):
+    # can_correct: jefatura, supervisión o administración corrigen lo registrado; los integrantes lo solicitan.
     return {**row(audit), "role": role, "stage_label": m.STAGE_LABELS.get(audit.stage, audit.stage),
-            "part": m.stage_part(audit.stage)}
+            "part": m.stage_part(audit.stage), "can_correct": role in CHIEF_ROLES or is_admin}
 
 
 @api.get("/audits")
@@ -93,7 +94,9 @@ def list_audits(person: Person, db=Depends(session)):
     query = select(m.Audit, member.c.role).outerjoin(member, member.c.audit_id == m.Audit.id)
     if not person.is_admin:
         query = query.where(member.c.role.is_not(None))
-    return [audit_view(audit, role) for audit, role in db.execute(query.order_by(m.Audit.created.desc()))]
+    # La administración trabaja en todas las auditorías (decisión del usuario, 15/12/2026), aunque no integre la comisión.
+    return [audit_view(audit, role or ("admin" if person.is_admin else None), person.is_admin)
+            for audit, role in db.execute(query.order_by(m.Audit.created.desc()))]
 
 
 @api.post("/audits", status_code=201)
@@ -115,7 +118,8 @@ def create_audit(data: s.AuditInput, person: Person, db=Depends(session)):
     snapshot(ctx, 1, roles)
     ctx.add(m.Settings)
     log(ctx, "auditoria_creada", audit_id, code=audit.code)
-    return audit_view(audit, "jefe" if str(data.commission.chief_id) == person.id else None)
+    return audit_view(audit, "jefe" if str(data.commission.chief_id) == person.id else ("admin" if person.is_admin else None),
+                      person.is_admin)
 
 
 @audits.get("/overview")
@@ -126,7 +130,7 @@ def overview(ctx: Viewer):
                "deliverable": m.DELIVERABLES.get(stage), "milestone": milestones.get(stage),
                "status": "completada" if m.STAGES.index(stage) < m.STAGES.index(audit.stage)
                else "en_curso" if stage == audit.stage else "pendiente"} for stage in m.STAGES]
-    view = {"audit": audit_view(audit, ctx.role), "stages": stages, "commission": commission_view(ctx)}
+    view = {"audit": audit_view(audit, ctx.role, ctx.is_admin), "stages": stages, "commission": commission_view(ctx)}
     if ctx.role != "admin":
         view["summary"] = correspondence_summary(ctx)
     return view
@@ -211,7 +215,7 @@ def edit_audit(data: s.AuditEdit, ctx: Manager):
     for key, value in values.items():
         setattr(audit, key, value)
     log(ctx, "auditoria_editada", ctx.audit_id)
-    return audit_view(audit, ctx.role)
+    return audit_view(audit, ctx.role, ctx.is_admin)
 
 
 @audits.put("/commission")

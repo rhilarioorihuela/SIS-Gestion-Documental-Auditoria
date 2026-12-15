@@ -12,14 +12,17 @@ vigente de ese oficio (ver workflow.chain_extensions).
 from fastapi import HTTPException
 from sqlalchemy import delete, func, select
 
-from . import models as m, schemas as s
+from . import models as m, schemas as s, vigencia
 from .workflow import (Access, audit_calendar, audits, chain_extensions, differences, letter_files, listing, log,
                        late_business_days, request_view, request_views, row, today)
 
 CORRECTABLE = ("kind", "number", "issued", "entity", "recipient_name", "recipient_role", "unit", "reference",
                "subject", "comment", "letter_type", "letter_type_other")
 RELATION_LABELS = {"reitera": "reitera", "concede_ampliacion": "amplía el plazo", "responde": "responde",
-                   "referencia": "antecedente"}
+                   "referencia": "antecedente", "solicita_ampliacion": "pide ampliar el plazo",
+                   "complementa": "complementa"}
+# Vínculos de un documento recibido que se corrigen en «Corregir datos» (el código C2 no cambia).
+INCOMING_RELATIONS = ("responde", "solicita_ampliacion", "complementa", "referencia")
 # Dirección que debe tener el documento citado por un oficio emitido, según la relación.
 RELATION_TARGETS = {"reitera": ("emitida",), "concede_ampliacion": ("emitida",), "responde": ("recibida",),
                     "referencia": ("emitida", "recibida")}
@@ -28,7 +31,8 @@ EDITABLE_RELATIONS = ("reitera", "responde", "referencia")  # concede_ampliacion
 HISTORY = ("comunicacion_emitida", "oficio_emitido_aceptado", "respuesta_registrada", "comunicacion_corregida",
            "requerimiento_creado", "numeral_creado", "numeral_editado", "numeral_retirado", "cargo_registrado",
            "comunicacion_anulada", "antecedente_retirado", "ampliacion_registrada", "ampliacion_corregida", "plazo_ampliado",
-           "puntos_emparejados", "ia_externa_acceso_abierto", "ia_externa_acceso_revocado")
+           "puntos_emparejados", "ia_externa_acceso_abierto", "ia_externa_acceso_revocado", "correccion_solicitada",
+           "correccion_atendida")
 
 
 def summary(letter):
@@ -118,6 +122,7 @@ def letter_sheet(letter_id: str, ctx: Access):
             "related_by": [{**summary(entry), "relation": kind}
                            for entry, kind in related(ctx, letter.id, outgoing=False, include_annulled=letter.annulled)],
             "extension": extension_view(ctx, letter),
+            "requested_days": asked_days(ctx, letter) if letter.direction == "recibida" else None,
             "request": view,
             "timeliness": timeliness(ctx, letter),
             "history": history(ctx, targets)}
@@ -251,8 +256,81 @@ def check_correction(ctx, letter, data, request):
         raise HTTPException(422, "Este oficio concede una ampliación de plazo: no puede cambiar su tipo de oficio.")
 
 
+def asked_extensions(ctx, letter):
+    """Pedidos de ampliación que hizo la entidad con este documento recibido (uno por requerimiento)."""
+    return list(ctx.db.scalars(ctx.query(m.Extension).where(m.Extension.letter_id == letter.id,
+                                                            m.Extension.decision == "solicitada")))
+
+
+def asked_days(ctx, letter):
+    return next((entry.requested_days for entry in asked_extensions(ctx, letter) if entry.requested_days), None)
+
+
+def answered_request_ids(ctx, letter):
+    """Requerimientos cuyos puntos se relacionan con los anexos: los de los oficios que el documento responde."""
+    targets = select(m.CorrespondenceLink.target_id).where(
+        m.CorrespondenceLink.audit_id == ctx.audit_id, m.CorrespondenceLink.source_id == letter.id,
+        m.CorrespondenceLink.kind == "responde")
+    return set(ctx.db.scalars(ctx.query(m.Request).with_only_columns(m.Request.id).where(m.Request.letter_id.in_(targets))))
+
+
+def correct_incoming_links(ctx, letter, data):
+    """Corrige a qué oficios responde un documento recibido, de cuáles pide ampliar el plazo, a qué complementa y sus
+    antecedentes. Devuelve los cambios para el historial. El código C2 no cambia (es inmodificable)."""
+    from .respuestas import checked_links  # importación diferida: respuestas depende de este módulo
+    from .workflow import stale
+
+    pairs = checked_links(ctx, letter, data.links)
+    if any(target.id == letter.id for target, _ in pairs):
+        raise HTTPException(422, "Un documento no puede relacionarse consigo mismo.")
+    changes = {}
+    before_requests = answered_request_ids(ctx, letter)
+    before, after = replace_related(ctx, letter, pairs, INCOMING_RELATIONS)
+    if before != after:
+        changes["related"] = {"antes": before, "ahora": after}
+    ctx.db.flush()
+    lost = before_requests - answered_request_ids(ctx, letter)
+    if lost:  # los anexos ya no responden a esos pedidos: sus relaciones con puntos dejan de tener sentido
+        evidence = list(ctx.db.scalars(vigencia.letter_relations(ctx, letter).where(m.Evidence.request_id.in_(lost))))
+        if any(entry.state == "confirmada" for entry in evidence):
+            raise HTTPException(409, "Los anexos tienen relaciones confirmadas con puntos del oficio que quita. Quítelas "
+                                     "primero en «Anexos y puntos» → «Quitar todas las relaciones» y vuelva a corregir.")
+        for entry in evidence:
+            ctx.db.delete(entry)
+    # Pedido de ampliación: se crea, se quita o se corrige en su lugar (sin rehacerlo, para no reabrir uno ya respondido).
+    asked = {}
+    for target, kind in pairs:
+        if kind == "solicita_ampliacion":
+            for request in ctx.db.scalars(ctx.query(m.Request).where(m.Request.letter_id == target.id)):
+                asked[request.id] = target
+    if data.requested_days and not asked:
+        raise HTTPException(422, "Los días solicitados solo se indican si el documento pide ampliar el plazo de un oficio.")
+    old_days = asked_days(ctx, letter)
+    existing = {entry.request_id: entry for entry in asked_extensions(ctx, letter)}
+    received = ctx.db.scalar(ctx.query(m.Receipt).with_only_columns(m.Receipt.received).where(
+        m.Receipt.letter_id == letter.id).order_by(m.Receipt.received.desc().nulls_last()).limit(1))
+    reference = " ".join(filter(None, [letter.kind, letter.number])) or letter.paper_code
+    touched = set(lost)
+    for request_id, entry in existing.items():
+        if request_id not in asked:
+            ctx.db.delete(entry)
+            touched.add(request_id)
+        elif entry.requested_days != data.requested_days:
+            entry.requested_days = data.requested_days
+    for request_id in asked.keys() - existing.keys():
+        ctx.add(m.Extension, request_id=request_id, letter_id=letter.id, reference=reference[:150], decision="solicitada",
+                effective=received or letter.issued, requested_days=data.requested_days)
+        touched.add(request_id)
+    if old_days != (data.requested_days if asked else None):
+        changes["requested_days"] = {"antes": old_days, "ahora": data.requested_days if asked else None}
+    for request_id in touched | (answered_request_ids(ctx, letter) - before_requests):
+        stale(ctx, request_id)  # la cobertura de sus puntos debe revisarse
+    return changes
+
+
 @audits.put("/correspondence/{letter_id}")
 def correct_letter(letter_id: str, data: s.LetterCorrection, ctx: Access):
+    ctx.require_corrector()
     letter = ctx.db.scalar(ctx.query(m.Correspondence).where(m.Correspondence.id == letter_id).with_for_update())
     if letter is None:
         raise HTTPException(404, "El registro no está disponible en esta auditoría.")
@@ -268,6 +346,8 @@ def correct_letter(letter_id: str, data: s.LetterCorrection, ctx: Access):
         before, after = replace_related(ctx, letter, checked_related(ctx, letter, data.related), EDITABLE_RELATIONS)
         if before != after:
             changes["related"] = {"antes": before, "ahora": after}
+    if data.links is not None and not emitted:
+        changes.update(correct_incoming_links(ctx, letter, data))
     if not changes:
         raise HTTPException(422, "No hay cambios que guardar.")
     for key, value in values.items():

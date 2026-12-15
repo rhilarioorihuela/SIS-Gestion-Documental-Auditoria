@@ -1245,3 +1245,119 @@ def test_ai_costs_dashboard(context):
     sheet = load_workbook(BytesIO(admin.call("GET", f"/admin/ai-costs.xlsx?desde={today}&auditoria={audit_id}", raw=True)))["COSTOS_IA"]
     rows = list(sheet.iter_rows(values_only=True))
     assert rows[0][9:12] == ("Costo US$", "Tipo de cambio SBS venta (BCRP)", "Costo S/") and len(rows) == 3
+
+
+class SessionAPI(API):
+    """Cliente con una sesión ya abierta (cuenta nueva que cambió su contraseña temporal)."""
+
+    def __init__(self, client, token):
+        self.client, self.token = client, token
+
+
+def new_account(chief, name):
+    code = f"QA-{uuid4().hex[:8]}"
+    email = f"{code.lower()}@entidad.test"
+    created = chief.call("POST", "/admin/users", 201, json={"email": email, "name": name, "cgr_code": code, "career": "Economía"})
+    client = chief.client
+    token = client.post("/auth/login", json={"email": email, "password": created["temporary_password"]}).json()["token"]
+    changed = client.post("/auth/password", headers={"Authorization": f"Bearer {token}"},
+                          json={"current": created["temporary_password"], "new": "Comision-Control#2026"})
+    assert changed.status_code == 200
+    return created["user"]["id"], SessionAPI(client, changed.json()["token"])
+
+
+def test_corrections_by_chief_and_incoming_links(context):
+    """Los integrantes registran y solicitan; jefatura, supervisión o administración corrigen (15/12/2026). Un recibido
+    registrado sin vínculo se vincula después en «Corregir datos», con su pedido de ampliación."""
+    admin, _, _, _ = context  # jefe@sigeda.demo es administrador; aquí NO integra la comisión
+    chief_id, _ = new_account(admin, "JEFE DE PRUEBA")
+    member_id, member = new_account(admin, "INTEGRANTE DE PRUEBA")
+    people = {entry["email"]: entry["id"] for entry in admin.call("GET", "/people")}
+    audit = admin.call("POST", "/audits", 201, json={"name": "Correcciones", "entity": "Entidad ficticia", "period": "2026",
+                                                     "commission": {"supervisor_id": people["supervisor@sigeda.demo"],
+                                                                    "chief_id": chief_id, "member_ids": [member_id]}})
+    base = f"/audits/{audit['id']}"
+    mine = next(entry for entry in admin.call("GET", "/audits") if entry["id"] == audit["id"])
+    assert mine["role"] == "admin" and mine["can_correct"]
+    theirs = next(entry for entry in member.call("GET", "/audits") if entry["id"] == audit["id"])
+    assert theirs["role"] == "integrante" and not theirs["can_correct"]
+
+    # El integrante registra el oficio con su punto y la respuesta de la entidad, que quedó sin vincular
+    draft = member.call("POST", f"{base}/letter-drafts", 201, files={
+        "file": ("pedido.pdf", synthetic_pdf(f"pedido {uuid4().hex}"), "application/pdf")})
+    requested = member.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Pedido", "number": f"{uuid4().hex[:8]}-2026", "issued": "2026-11-02",
+        "letter_type": "requerimiento", "requests_info": True, "business_days": 5, "notified": "2026-11-02",
+        "channel": "SGD virtual", "points": [{"numeral": "1", "text": "Remitir el POI."}]})
+    oficio, request_id = requested["letter"]["id"], requested["request_id"]
+    item = member.call("GET", f"{base}/requests/{request_id}")["items"][0]["id"]
+    draft = member.call("POST", f"{base}/incoming-drafts", 201, files={
+        "file": ("carta.pdf", synthetic_pdf(f"carta {uuid4().hex}"), "application/pdf")})
+    annex = member.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201,
+                        files={"file": ("poi.txt", uuid4().bytes, "text/plain")})
+    received = member.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+        "entity": "Entidad ficticia", "subject": "Remite información", "received": "2026-11-09", "channel": "Correo electrónico",
+        "related": [], "attachments": [annex["document_id"]]})
+    letter, code = received["letter"]["id"], received["letter"]["paper_code"]
+    files = f"{base}/correspondence/{letter}/annexes"
+    assert member.call("GET", files)["requests"] == []
+
+    sheet = member.call("GET", f"{base}/correspondence/{letter}")
+    correction = {key: sheet[key] for key in ("kind", "number", "issued", "entity", "unit", "reference", "subject", "comment")}
+    # El integrante no corrige: lo solicita; tampoco atiende solicitudes
+    assert "Solicitar corrección" in member.call("PUT", f"{base}/correspondence/{letter}", 403, json={
+        **correction, "links": [{"letter_id": oficio, "kind": "responde"}], "reason": "Faltó el vínculo"})["detail"]
+    asked = member.call("POST", f"{base}/correspondence/{letter}/correction-requests", 201,
+                        json={"text": f"No quedó vinculado como respuesta del {requested['letter']['paper_code']}."})
+    member.call("POST", f"{base}/correction-requests/{asked['id']}/resolve", 403, json={})
+    pending = admin.call("GET", f"{base}/correction-requests")
+    assert [(entry["id"], entry["requester"], entry["letter"]["paper_code"]) for entry in pending] == [
+        (asked["id"], "INTEGRANTE DE PRUEBA", code)]
+
+    # La administración (sin integrar la comisión) vincula la respuesta y el pedido de ampliación; el código no cambia
+    admin.call("PUT", f"{base}/correspondence/{letter}", 422, json={
+        **correction, "links": [{"letter_id": oficio, "kind": "responde"}], "requested_days": 5, "reason": "Faltó el vínculo"})
+    fixed = admin.call("PUT", f"{base}/correspondence/{letter}", json={
+        **correction, "links": [{"letter_id": oficio, "kind": "responde"}, {"letter_id": oficio, "kind": "solicita_ampliacion"}],
+        "requested_days": 5, "reason": "Faltó el vínculo al registrar"})
+    assert fixed["paper_code"] == code and fixed["requested_days"] == 5
+    assert sorted(entry["relation"] for entry in fixed["related"]) == ["responde", "solicita_ampliacion"]
+    change = next(entry for entry in fixed["history"] if entry["action"] == "comunicacion_corregida")["details"]["changes"]
+    assert change["related"]["antes"] == [] and change["requested_days"] == {"antes": None, "ahora": 5}
+    detail = admin.call("GET", f"{base}/requests/{request_id}")
+    assert detail["deadline"] == "ampliacion_pedida" and detail["extension_pending"]["requested_days"] == 5
+    asked_at = detail["extension_pending"]["created"]
+    fixed = admin.call("PUT", f"{base}/correspondence/{letter}", json={
+        **correction, "links": [{"letter_id": oficio, "kind": "responde"}, {"letter_id": oficio, "kind": "solicita_ampliacion"}],
+        "requested_days": 7, "reason": "Pidió 7 días"})
+    detail = admin.call("GET", f"{base}/requests/{request_id}")
+    assert detail["extension_pending"]["requested_days"] == 7 and detail["extension_pending"]["created"] == asked_at
+    assert [entry["id"] for entry in member.call("GET", files)["requests"]] == [request_id]
+
+    # Relaciones confirmadas: el integrante las crea, pero no las cambia, ni retira o reemplaza anexos
+    document = next(entry for entry in member.call("GET", files)["files"] if not entry["main"])
+    relation = member.call("POST", f"{files}/{document['document_id']}/relations", 201, json={
+        "request_id": request_id, "item_id": item, "relation_type": "DIRECTA"})
+    member.call("PUT", f"{files}/relations/{relation['id']}", 403, json={
+        "request_id": request_id, "item_id": item, "relation_type": "PARCIAL"})
+    member.call("POST", f"{files}/review", 403, json={"ids": [relation["id"]], "state": "propuesta"})
+    member.call("POST", f"{files}/relations/clear", 403)
+    member.call("POST", f"{files}/{document['occurrence_id']}/retire", 403)
+    member.call("POST", f"{files}/{document['occurrence_id']}/replace", 403, files={"file": ("otro.txt", uuid4().bytes, "text/plain")})
+
+    # Quitar el oficio que responde exige quitar antes las relaciones confirmadas de sus anexos
+    unlink = {**correction, "links": [], "reason": "No respondía a ese oficio"}
+    assert "Quitar todas las relaciones" in admin.call("PUT", f"{base}/correspondence/{letter}", 409, json=unlink)["detail"]
+    assert admin.call("POST", f"{files}/relations/clear")["confirmed"] == 1
+    unlinked = admin.call("PUT", f"{base}/correspondence/{letter}", json=unlink)
+    assert unlinked["related"] == [] and unlinked["requested_days"] is None
+    detail = admin.call("GET", f"{base}/requests/{request_id}")
+    assert detail["extension_pending"] is None and detail["deadline"] != "ampliacion_pedida"
+
+    # La solicitud se atiende con una nota y queda en el historial
+    done = admin.call("POST", f"{base}/correction-requests/{asked['id']}/resolve", json={"resolution": "Se corrigió el vínculo."})
+    assert done["status"] == "atendida" and done["resolver"]
+    admin.call("POST", f"{base}/correction-requests/{asked['id']}/resolve", 409, json={})
+    assert admin.call("GET", f"{base}/correction-requests") == []
+    actions = [entry["action"] for entry in admin.call("GET", f"{base}/correspondence/{letter}")["history"]]
+    assert "correccion_solicitada" in actions and "correccion_atendida" in actions

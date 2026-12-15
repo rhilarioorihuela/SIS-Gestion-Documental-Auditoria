@@ -10,6 +10,8 @@ export type Role = 'supervisor' | 'jefe' | 'integrante' | 'admin';
 export interface Audit {
   id: string; code: string; name: string; entity: string; period: string; stage: string; stage_label: string; part: 1 | 2;
   role: Role | null; os_part1: string | null; os_part2: string | null; created?: string;
+  /** Jefatura, supervisión o administración: corrigen lo registrado (los integrantes lo solicitan). */
+  can_correct?: boolean;
 }
 export interface Milestone {
   id: string; stage: string; deliverable: string; number: string | null; approved_on: string; document_id: string | null;
@@ -91,6 +93,7 @@ export interface HistoryEntry {
   details: {
     reason?: string; numeral?: string; text?: string; changes?: Record<string, { antes: unknown; ahora: unknown }> | { punto: string; antes: string | null; ahora: string | null }[];
     by?: string; decision?: string; days?: number | null; granted_due?: string | null; targets?: string[];
+    texto?: string; nota?: string;
   };
 }
 /** Ficha de una comunicación: datos, archivos, vínculos, requerimiento con sus puntos e historial. */
@@ -98,6 +101,8 @@ export interface LetterSheet extends Letter {
   letter_type?: LetterType | null; letter_type_other?: string | null; files: LetterFile[]; receipts: Receipt[];
   related: RelatedEntry[]; related_by: RelatedEntry[]; extension: ExtensionView | null;
   request: RequestRecord | null; history: HistoryEntry[];
+  /** Documento recibido: días hábiles que pidió de ampliación (si la pidió). */
+  requested_days?: number | null;
   /** Documento recibido: si llegó dentro del plazo de cada oficio que responde. */
   timeliness?: (LetterSummary & { due: string | null; received: string | null; late_days: number })[];
 }
@@ -304,4 +309,10 @@ export interface Evaluation extends Chain {
   root: { id: string; paper_code: string | null; number: string | null; subject: string };
   points: (ChainPoint & { assessment: PointAssessment | null; proposals: AssessmentProposal[] })[];
   access: AIAccess;
+}
+
+/** Pedido de un integrante para que jefatura o supervisión corrija un documento registrado. */
+export interface CorrectionRequest {
+  id: string; letter_id: string; text: string; status: 'pendiente' | 'atendida'; created: string; requester: string;
+  resolver: string; resolved: string | null; resolution: string; letter: LetterSummary;
 }

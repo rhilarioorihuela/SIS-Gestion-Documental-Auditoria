@@ -41,9 +41,11 @@ export function RelatedList({ entries, incoming = false }: { entries: (LetterSum
  * Editor de documentos relacionados: por cada cita, su relación y el registro que le corresponde.
  * Las citas que aún no están registradas quedan como "No registrado aún" y no se vinculan.
  */
-export function RelatedEditor({ rows, onChange, letters, kinds = ['reitera', 'concede_ampliacion', 'responde', 'referencia'], targets = TARGETS }: {
+export function RelatedEditor({ rows, onChange, letters, kinds = ['reitera', 'concede_ampliacion', 'responde', 'referencia'], targets = TARGETS, defaultKind }: {
   rows: ProposedRelated[]; onChange: (rows: ProposedRelated[]) => void; letters: Letter[]; kinds?: RelationKind[];
   targets?: Record<RelationKind, string[]>;
+  /** Relación con que empieza la fila nueva (por defecto, «antecedente» si está entre las opciones). */
+  defaultKind?: RelationKind;
 }) {
   const update = (index: number, patch: Partial<ProposedRelated>) => onChange(rows.map((row, position) => {
     if (position !== index) return row;
@@ -70,7 +72,7 @@ export function RelatedEditor({ rows, onChange, letters, kinds = ['reitera', 'co
         onClick={() => onChange(rows.filter((_, position) => position !== index))}><X size={16} /></button>
       {row.cited && <span className="muted related-cited">Citado en el oficio como: {row.cited}</span>}
     </div>)}
-    <button type="button" className="link-button" onClick={() => onChange([...rows, { kind: kinds.includes('referencia') ? 'referencia' : kinds[0], letter_id: null }])}>
+    <button type="button" className="link-button" onClick={() => onChange([...rows, { kind: defaultKind || (kinds.includes('referencia') ? 'referencia' : kinds[0]), letter_id: null }])}>
       <Plus size={14} /> Agregar documento relacionado</button>
   </div>;
 }

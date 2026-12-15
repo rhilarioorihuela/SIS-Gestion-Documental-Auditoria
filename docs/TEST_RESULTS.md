@@ -1,5 +1,17 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: correcciones por jefatura y vínculos del recibido
+
+- Nueva `test_corrections_by_chief_and_incoming_links` (auditoría con jefe e integrante nuevos y el administrador fuera de la
+  comisión): el integrante registra el oficio y el recibido sin vínculo, recibe 403 en «Corregir datos», al cambiar o quitar
+  una relación confirmada, al quitar todas y al retirar o reemplazar un anexo, y solicita la corrección; la administración la ve
+  pendiente, vincula «responde» y «pide ampliar» (5 → 7 días sin reabrir el pedido: misma fecha de creación), el código C2 no
+  cambia, quitar el oficio con relaciones confirmadas da 409, tras «Quitar todas» se desvincula y la ampliación pedida
+  desaparece; la solicitud se atiende una sola vez y queda en el historial. `pytest tests` (API :8001, base `sigeda_test` con
+  la migración 0020): **38 aprobadas**. `npm run build` correcto. Capturas en Edge sin errores de página: ficha del integrante
+  con «Solicitar corrección» y la solicitud pendiente, diálogo de solicitud, tablero de la administración con las solicitudes
+  y «Corregir datos» del recibido con «Oficios que atiende».
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: visor en el servidor y límite de 750 MB
 
 - Visor: en el servidor la política CSP del nginx (`default-src 'self'`) bloqueaba el iframe `blob:` del visor («Este

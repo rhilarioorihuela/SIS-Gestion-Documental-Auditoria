@@ -156,6 +156,8 @@ export function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>,
 /** Toda persona de la comisión registra y modifica (el supervisor tiene las facultades del jefe). */
 export const canWrite = (audit?: { role?: string | null }) => Boolean(audit?.role);
 export const isChief = (role?: string | null) => role === 'jefe' || role === 'supervisor';
+/** Corrige lo registrado: jefatura, supervisión o administración (decisión del usuario, 15/12/2026). */
+export const canCorrect = (audit?: { role?: string | null; can_correct?: boolean }) => Boolean(audit?.role && audit.can_correct);
 
 export const value = (form: FormData, field: string) => String(form.get(field) ?? '').trim();
 export const nullable = (form: FormData, field: string) => value(form, field) || null;

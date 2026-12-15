@@ -18,7 +18,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session as Database
 
 from .config import AUTH_MODE, JWT_SECRET, SESSION_HOURS, Session
-from .models import Member, SecurityEvent, User, now
+from .models import Audit, Member, SecurityEvent, User, now
 
 bearer = HTTPBearer(auto_error=False)
 ISSUER = "sigeda"
@@ -194,6 +194,17 @@ class Scope:
     audit_id: str
     user_id: str
     role: str
+    is_admin: bool = False
+
+    @property
+    def can_correct(self):
+        """Corrige lo registrado: jefatura, supervisión o administración (decisión del usuario, 15/12/2026)."""
+        return self.role in CHIEF_ROLES or self.is_admin
+
+    def require_corrector(self):
+        if not self.can_correct:
+            raise HTTPException(403, "Solo el jefe de comisión, el supervisor o la administración corrigen lo registrado. "
+                                     "Use «Solicitar corrección» en la ficha del documento.")
 
     def query(self, table):
         return select(table).where(table.audit_id == self.audit_id)
@@ -219,15 +230,20 @@ class Scope:
 CHIEF_ROLES = ("jefe", "supervisor")
 
 
-def authorized(audit_id: UUID, request: Request, user_id: Annotated[str, Depends(current_user)],
+def authorized(audit_id: UUID, request: Request, person: Annotated[Account, Depends(account)],
                db: Annotated[Database, Depends(session)]):
+    """Trabajo dentro de una auditoría: su comisión o la administración (que ve y corrige en todas, 15/12/2026)."""
     audit_id = str(audit_id)
-    set_scope(db, "user_id", user_id)
-    role = db.scalar(select(Member.role).where(Member.audit_id == audit_id, Member.user_id == user_id))
-    if role is None:
+    set_scope(db, "user_id", person.id)
+    if person.is_admin:
+        set_scope(db, "is_admin", "true")
+    role = db.scalar(select(Member.role).where(Member.audit_id == audit_id, Member.user_id == person.id))
+    if role is None and not person.is_admin:
+        raise HTTPException(404, "Auditoría no disponible.")
+    if role is None and db.scalar(select(Audit.id).where(Audit.id == audit_id)) is None:
         raise HTTPException(404, "Auditoría no disponible.")
     set_scope(db, "audit_id", audit_id)
-    return Scope(db, audit_id, user_id, role)
+    return Scope(db, audit_id, person.id, role or "admin", person.is_admin)
 
 
 def managed(audit_id: UUID, person: Annotated[Account, Depends(account)],
@@ -241,7 +257,7 @@ def managed(audit_id: UUID, person: Annotated[Account, Depends(account)],
     if role not in CHIEF_ROLES and not person.is_admin:
         raise HTTPException(403 if role else 404, "Solo la jefatura, la supervisión o la administración gestionan la auditoría.")
     set_scope(db, "audit_id", audit_id)
-    return Scope(db, audit_id, person.id, role or "admin")
+    return Scope(db, audit_id, person.id, role or "admin", person.is_admin)
 
 
 def viewer(audit_id: UUID, person: Annotated[Account, Depends(account)],
@@ -255,4 +271,4 @@ def viewer(audit_id: UUID, person: Annotated[Account, Depends(account)],
     if role is None and not person.is_admin:
         raise HTTPException(404, "Auditoría no disponible.")
     set_scope(db, "audit_id", audit_id)
-    return Scope(db, audit_id, person.id, role or "admin")
+    return Scope(db, audit_id, person.id, role or "admin", person.is_admin)

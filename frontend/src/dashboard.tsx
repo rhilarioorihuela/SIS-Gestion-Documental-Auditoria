@@ -1,7 +1,7 @@
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarClock, ClipboardList, FileStack, FolderOpen, Plus, Send } from 'lucide-react';
-import type { Dashboard as Metrics } from './api';
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarClock, ClipboardList, FileStack, FolderOpen, MessageSquareWarning, Plus, Send } from 'lucide-react';
+import type { CorrectionRequest, Dashboard as Metrics } from './api';
 import type { PageContext } from './pages';
-import { Badge, Empty, Heading, Remote, Table, displayDate, displayMonth, letterTitle, canWrite } from './ui';
+import { Badge, Empty, Heading, Remote, Table, displayDate, displayMonth, letterTitle, canCorrect, canWrite } from './ui';
 
 const coverage = [
   { id: 'completa', label: 'Completa', color: '#08766e' },
@@ -56,6 +56,15 @@ export function DashboardPage({ api, base, audit }: PageContext) {
   return <>
     <Heading title="Panel de control" subtitle="Seguimiento de correspondencia, plazos y evidencia de la auditoría activa."
       actions={canWrite(audit) && <a className="button primary" href="#/requerimientos/nuevo"><Plus size={18} /> Nuevo requerimiento</a>} />
+    {canCorrect(audit) && <Remote<CorrectionRequest[]> api={api} path={`${base}/correction-requests?status=pendiente`}>{(entries) => entries.length
+      ? <section className="card correction-requests"><header className="card-header"><div>
+        <h2><MessageSquareWarning size={18} /> Correcciones solicitadas por los integrantes ({entries.length})</h2>
+        <p>Abra cada documento, corrija lo que corresponda y marque la solicitud como atendida.</p></div></header>
+        <Table headings={['Documento', 'Qué corregir', 'Solicitó', 'Fecha']} pageSize={5} rows={entries.map((entry) => [
+          <a className="table-title" href={`#/${entry.letter.direction}/${entry.letter.id}`}>{entry.letter.paper_code || [entry.letter.kind, entry.letter.number].filter(Boolean).join(" ")}</a>,
+          <span className="pre-line">{entry.text}</span>, entry.requester, displayDate(entry.created),
+        ])} />
+      </section> : null}</Remote>}
     <Remote<Metrics> api={api} path={`${base}/dashboard`}>{(data) => <>
       <div className="metrics-grid">
         {[

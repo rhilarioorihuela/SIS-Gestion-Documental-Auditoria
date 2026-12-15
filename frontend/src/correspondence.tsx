@@ -15,7 +15,7 @@ import { DocumentViewer, canPreview } from './viewer';
 import type { ViewableFile } from './viewer';
 import {
   Badge, Channel, Empty, Field, Form, Heading, LetterFields, Message, Modal, ReasonField, Remote, Table,
-  displayDate, letterData, letterTitle, list, nullable, value, canWrite } from './ui';
+  displayDate, letterData, letterTitle, list, nullable, value, canCorrect, canWrite } from './ui';
 
 type AnnulCheck = { blockers: string[]; relations: { confirmadas: number; propuestas: number; rechazadas: number } };
 
@@ -23,7 +23,7 @@ type AnnulCheck = { blockers: string[]; relations: { confirmadas: number; propue
  * Antes de anular un documento recibido: si sus archivos tienen relaciones con puntos, se avisa y se ofrece quitarlas
  * todas de una vez (con confirmación). Las confirmadas impiden anular; las propuestas o rechazadas se borran al anular.
  */
-function AnnulRelations({ api, base, letter }: { api: Client; base: string; letter: Letter }) {
+function AnnulRelations({ api, base, letter, corrector }: { api: Client; base: string; letter: Letter; corrector: boolean }) {
   const [check, setCheck] = useState<AnnulCheck>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -50,9 +50,10 @@ function AnnulRelations({ api, base, letter }: { api: Client; base: string; lett
     {others.length > 0 && <Message value={`No se puede anular todavía: ${others.join('; ')}.`} />}
     {letter.direction === 'recibida' && confirmadas + propuestas > 0 && <div className="annul-relations">
       <p>Sus archivos tienen <strong>{confirmadas}</strong> relación(es) confirmada(s){propuestas ? <> y <strong>{propuestas}</strong> propuesta(s) de la IA</> : ''} con puntos del requerimiento.
-        {confirmadas ? ' Para anular, primero quítelas.' : ' Las propuestas se borran al anular.'}</p>
-      <button type="button" className="button secondary compact danger-text" disabled={busy} onClick={clearAll}>
-        <Eraser size={15} />{busy ? 'Quitando…' : 'Quitar todas las relaciones'}</button>
+        {confirmadas ? ' Para anular, primero quítelas.' : ' Las propuestas se borran al anular.'}
+        {confirmadas > 0 && !corrector ? ' Quitar relaciones confirmadas es una corrección: solicítelo al jefe de comisión o al supervisor.' : ''}</p>
+      {(corrector || !confirmadas) && <button type="button" className="button secondary compact danger-text" disabled={busy} onClick={clearAll}>
+        <Eraser size={15} />{busy ? 'Quitando…' : 'Quitar todas las relaciones'}</button>}
     </div>}
     {notice && <Message kind="info" value={notice} />}
     {error && <Message value={error} />}
@@ -152,7 +153,7 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
           ])} />
     </section>
     {annul && <Modal title={`Anular ${annul.paper_code}`} close={dismiss}>
-      <AnnulRelations api={api} base={base} letter={annul} />
+      <AnnulRelations api={api} base={base} letter={annul} corrector={canCorrect(props.audit)} />
       <Form close={dismiss} label="Anular registro" onSave={async (form) => {
       await api(`${base}/correspondence/${annul.id}/annul`, json('POST', { reason: value(form, 'reason') })); dismiss(); refresh();
     }}>
@@ -176,7 +177,7 @@ export function CorrespondencePage(props: PageContext & { direction: 'emitida' |
     }}><ReceiptFields /></Form></Modal>}
     {attach && <UploadDialog {...props} close={dismiss} onUploaded={refresh} letter={attach.letter.id}
       receipt={attach.receipt?.id} defaultGroup={incoming ? '03_RESPUESTAS_ENTIDAD' : '02_REQUERIMIENTOS_INFORMACION'} />}
-    {annexesOf && <AnnexDialog api={api} base={base} fetchFile={props.fetchFile} letterId={annexesOf.id} receipt={annexesOf.receipt} readOnly={readOnly} close={() => setAnnexesOf(undefined)} />}
+    {annexesOf && <AnnexDialog api={api} base={base} fetchFile={props.fetchFile} letterId={annexesOf.id} receipt={annexesOf.receipt} readOnly={readOnly} corrector={canCorrect(props.audit)} close={() => setAnnexesOf(undefined)} />}
     {viewing && <DocumentViewer fetchFile={props.fetchFile} base={base} file={viewing} close={closeViewer} />}
   </>}</Remote>;
 }
@@ -332,7 +333,7 @@ function EvidenceDialog({ api, base, audit, active, close, onChange }: PageConte
           {relation.justification && <p>{relation.justification}</p>}
           {relation.legacy_code && <p className="muted">{relation.legacy_code} · {relation.relation_type || 'Sin tipo'} · confianza {relation.confidence || '—'} · {relation.legacy_state}</p>}
         </div><Badge value={relation.state} />
-          {!readOnly && <button className="link-button" onClick={() => setEdit(relation)}>Cambiar</button>}
+          {!readOnly && (relation.state !== 'confirmada' || canCorrect(audit)) && <button className="link-button" onClick={() => setEdit(relation)}>Cambiar</button>}
         </div>)}
       </div>
       {edit && <Form onSave={async (form) => {

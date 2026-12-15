@@ -1,9 +1,9 @@
-import { ArrowLeft, CalendarClock, ClipboardCheck, Eye, FileUp, FolderTree, Link2, ListPlus, PencilLine } from 'lucide-react';
+import { ArrowLeft, CalendarClock, CheckCircle2, ClipboardCheck, Eye, FileUp, FolderTree, Link2, ListPlus, MessageSquareWarning, PencilLine } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { AnnexDialog } from './annexes';
 import { ChainSection, PairingDialog } from './chain';
 import type {
-  DocumentDetail, HistoryEntry, Item, Letter, LetterFile, LetterSheet, LetterType, ProposedRelated, RequestRecord,
+  CorrectionRequest, DocumentDetail, HistoryEntry, Item, Letter, LetterFile, LetterSheet, LetterType, ProposedRelated, RequestRecord,
 } from './api';
 import { json } from './api';
 import { ItemDialog, RemoveItemDialog } from './items';
@@ -11,11 +11,13 @@ import { KINDS, LETTER_TYPES, REFERENCE_LENGTH, letterTypeLabel } from './outgoi
 import type { PageContext } from './pages';
 import { DownloadButton, UploadDialog } from './repository';
 import {
-  Badge, Empty, Field, Form, Heading, Message, Modal, ReasonField, Remote, Table, canWrite, displayDate, letterTitle, nullable, value,
+  Badge, Empty, Field, Form, Heading, Message, Modal, ReasonField, Remote, Table, canCorrect, canWrite, displayDate, letterTitle, nullable, value,
 } from './ui';
 import { DocumentViewer, canPreview } from './viewer';
 import type { ViewableFile } from './viewer';
-import { DECISIONS, ExtensionFields, RelatedEditor, RelatedList, extensionPayload, letterLabel } from './related';
+import {
+  DECISIONS, ExtensionFields, INCOMING_KINDS, INCOMING_TARGETS, RelatedEditor, RelatedList, extensionPayload, letterLabel,
+} from './related';
 import type { ExtensionForm } from './related';
 
 type Direction = 'emitida' | 'recibida';
@@ -29,7 +31,7 @@ export function LetterSheetPage(props: PageContext & { direction: Direction }) {
 }
 
 type Dialog = { kind: 'correct' } | { kind: 'extension' } | { kind: 'attach' } | { kind: 'item'; item?: Item } | { kind: 'remove'; item: Item }
-  | { kind: 'pair'; letterId: string };
+  | { kind: 'pair'; letterId: string } | { kind: 'ask' } | { kind: 'resolve'; entry: CorrectionRequest };
 
 function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; direction: Direction }) {
   const { api, base, sheet, refresh, direction, fetchFile } = props;
@@ -42,6 +44,8 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
   const [chainVersion, setChainVersion] = useState(0);
   const saved = (message = '') => { close(); setNotice(message); refresh(); setChainVersion((value) => value + 1); };
   const editable = canWrite(props.audit) && !sheet.annulled;
+  // Corregir lo registrado: solo jefatura, supervisión o administración; los integrantes lo solicitan (15/12/2026).
+  const corrector = canCorrect(props.audit) && !sheet.annulled;
   const emitted = direction === 'emitida';
   const main = sheet.files.find((file) => file.main);
   const view = (file: LetterFile) => setViewing({ documentId: file.document_id, name: file.name, code: file.paper_code });
@@ -56,10 +60,14 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
     <a className="back-link" href={`#/${direction}`}><ArrowLeft size={15} />Correspondencia {direction}</a>
     <Heading title={`${sheet.paper_code ? `${sheet.paper_code} · ` : ''}${letterTitle(sheet)}`} subtitle={sheet.subject} actions={<>
       {main && canPreview(main.name) && <button className="button secondary" onClick={() => view(main)}><Eye size={17} />Ver documento</button>}
-      {editable && <button className="button primary" onClick={() => setDialog({ kind: 'correct' })}><PencilLine size={17} />Corregir datos</button>}
+      {corrector && <button className="button primary" onClick={() => setDialog({ kind: 'correct' })}><PencilLine size={17} />Corregir datos</button>}
+      {editable && !corrector && <button className="button secondary" onClick={() => setDialog({ kind: 'ask' })}
+        title="Las correcciones las hace el jefe de comisión, el supervisor o la administración"><MessageSquareWarning size={17} />Solicitar corrección</button>}
     </>} />
     {sheet.annulled && <Message value={`Registro anulado (antes ${sheet.annulled_code}). Motivo: ${sheet.annulled_reason}`} />}
     {notice && <Message kind="info" value={notice} />}
+    <PendingCorrections {...props} letterId={sheet.id} version={sheet.history.length} corrector={corrector}
+      resolve={(entry) => setDialog({ kind: 'resolve', entry })} />
 
     <div className="detail-grid">
       <section className="card detail-card"><h2>Datos del documento</h2>
@@ -144,7 +152,7 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
       </li>)}</ul> : <Empty title="Sin archivos" text="Adjunte el documento para poder consultarlo." />}
       {!emitted && sheet.files.length > 6 && <p className="muted">y {sheet.files.length - 3} archivos más: véalos ordenados por carpeta en «Anexos y puntos».</p>}</div>
     </section>
-    {annexes && <AnnexDialog api={props.api} base={base} fetchFile={props.fetchFile} letterId={sheet.id} readOnly={!editable} close={() => setAnnexes(false)} />}
+    {annexes && <AnnexDialog api={props.api} base={base} fetchFile={props.fetchFile} letterId={sheet.id} readOnly={!editable} corrector={corrector} close={() => setAnnexes(false)} />}
 
     {main && <DocumentText {...props} documentId={main.document_id} />}
     <History entries={sheet.history} emitted={emitted} />
@@ -161,6 +169,10 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
     {dialog?.kind === 'remove' && <RemoveItemDialog api={api} base={base} item={dialog.item} close={close}
       onSaved={() => saved(`Se quitó el numeral ${dialog.item.numeral}.`)} />}
     {dialog?.kind === 'pair' && <PairingDialog api={api} base={base} letterId={dialog.letterId} close={close} onSaved={saved} />}
+    {dialog?.kind === 'ask' && <AskCorrectionDialog {...props} close={close}
+      onSaved={() => saved('Se envió la solicitud. El jefe de comisión o el supervisor la verán pendiente en esta ficha y en el tablero.')} />}
+    {dialog?.kind === 'resolve' && <ResolveCorrectionDialog {...props} entry={dialog.entry} close={close}
+      onSaved={() => saved('La solicitud quedó atendida y registrada en el historial.')} />}
     {viewing && <DocumentViewer fetchFile={fetchFile} base={base} file={viewing} close={closeViewer} />}
   </>;
 }
@@ -234,9 +246,13 @@ function CorrectionDialog({ api, base, sheet, direction, close, onSaved }: PageC
   const kinds = [...new Set([sheet.kind, ...KINDS])];
   const editableRelations = ['reitera', 'responde', 'referencia'] as const;
   const [letterType, setLetterType] = useState<string>(sheet.letter_type || '');
+  const relationKinds: readonly string[] = emitted ? editableRelations : INCOMING_KINDS;
   const [related, setRelated] = useState<ProposedRelated[]>(() => sheet.related
-    .filter((entry) => (editableRelations as readonly string[]).includes(entry.relation))
+    .filter((entry) => relationKinds.includes(entry.relation))
     .map((entry) => ({ kind: entry.relation as ProposedRelated['kind'], letter_id: entry.id })));
+  const [days, setDays] = useState(String(sheet.requested_days || ''));
+  const asksExtension = related.some((row) => row.kind === 'solicita_ampliacion' && row.letter_id);
+  const links = related.filter((row) => row.letter_id).map((row) => ({ letter_id: row.letter_id, kind: row.kind }));
   const save = async (form: FormData) => {
     await api(`${base}/correspondence/${sheet.id}`, json('PUT', {
       kind: value(form, 'kind'), number: nullable(form, 'number'), issued: nullable(form, 'issued'), entity: value(form, 'entity'),
@@ -245,7 +261,7 @@ function CorrectionDialog({ api, base, sheet, direction, close, onSaved }: PageC
       unit: nullable(form, 'unit'), reference: nullable(form, 'reference'), subject: value(form, 'subject'), comment: value(form, 'comment'),
       ...(emitted ? { letter_type: nullable(form, 'letter_type') as LetterType | null,
         letter_type_other: letterType === 'otro' ? nullable(form, 'letter_type_other') : null,
-        related: related.filter((row) => row.letter_id).map((row) => ({ letter_id: row.letter_id, kind: row.kind })) } : {}),
+        related: links } : { links, requested_days: asksExtension && Number(days) ? Number(days) : null }),
       reason: value(form, 'reason'),
     }));
     onSaved();
@@ -274,16 +290,24 @@ function CorrectionDialog({ api, base, sheet, direction, close, onSaved }: PageC
     <Field label="Referencia (completa, tal como figura; una línea por referencia o literal)">
       <textarea name="reference" rows={Math.min(12, Math.max(3, (sheet.reference || '').split('\n').length + 1))} maxLength={REFERENCE_LENGTH}
         defaultValue={sheet.reference || ''} /></Field>
-    {emitted && <fieldset className="checks related-fieldset"><legend>Documentos relacionados</legend>
+    {emitted ? <fieldset className="checks related-fieldset"><legend>Documentos relacionados</legend>
       <RelatedEditor rows={related} onChange={setRelated} letters={options} kinds={[...editableRelations]} />
       {sheet.letter_type === 'ampliacion' && <p className="muted">Los oficios cuyo plazo se amplía se corrigen con «Corregir ampliación».</p>}
+    </fieldset> : <fieldset className="checks related-fieldset"><legend>Oficios que atiende</legend>
+      <p className="muted">Oficio de la comisión que este documento responde o cuyo plazo pide ampliar, y comunicación anterior de la entidad
+        que complementa. El código {sheet.paper_code} no cambia. Si quita un oficio cuyos puntos ya tienen anexos relacionados y confirmados,
+        primero quite esas relaciones en «Anexos y puntos».</p>
+      <RelatedEditor rows={related} onChange={setRelated} letters={options} kinds={INCOMING_KINDS} targets={INCOMING_TARGETS}
+        defaultKind="responde" />
+      {asksExtension && <div className="form-grid four"><Field label="Días hábiles que solicita"><input inputMode="numeric" value={days}
+        placeholder="Opcional" onChange={(event) => setDays(event.target.value.replace(/\D/g, '').slice(0, 3))} /></Field></div>}
     </fieldset>}
     <Field label="Observaciones"><textarea name="comment" rows={2} maxLength={12000} defaultValue={sheet.comment} /></Field>
     <ReasonField />
   </Form>;
   return <Modal size="wide" title={`Corregir datos de ${sheet.paper_code || letterTitle(sheet)}`} close={close}>
-    {emitted ? <Remote<Letter[]> api={api} path={`${base}/correspondence?order=codigo`}>
-      {(letters) => fields(letters.filter((letter) => letter.id !== sheet.id))}</Remote> : fields([])}
+    <Remote<Letter[]> api={api} path={`${base}/correspondence?order=codigo`}>
+      {(letters) => fields(letters.filter((letter) => letter.id !== sheet.id && !letter.annulled))}</Remote>
   </Modal>;
 }
 
@@ -307,6 +331,7 @@ const ACTIONS: Record<string, string> = {
   comunicacion_anulada: 'Anulación', ampliacion_registrada: 'Registro de la ampliación', ampliacion_corregida: 'Corrección de la ampliación',
   plazo_ampliado: 'Plazo ampliado', antecedente_retirado: 'Antecedente retirado por anulación',
   puntos_emparejados: 'Emparejamiento de puntos con el oficio reiterado',
+  correccion_solicitada: 'Corrección solicitada', correccion_atendida: 'Solicitud de corrección atendida',
 };
 const FIELDS: Record<string, string> = {
   kind: 'Tipo de documento', number: 'Número', issued: 'Fecha', entity: 'Entidad', recipient_name: 'Nombre de quien recibe',
@@ -337,10 +362,60 @@ function History({ entries, emitted }: { entries: HistoryEntry[]; emitted: boole
       {entry.action === 'ampliacion_registrada' && entry.details.targets && <p>Oficios ampliados: {entry.details.targets.join(', ')}
         {entry.details.days ? ` · ${entry.details.days} días hábiles` : ''}</p>}
       {entry.details.reason && <p>Motivo: {entry.details.reason}</p>}
+      {entry.details.texto && <p className="pre-line">Qué corregir: {entry.details.texto}</p>}
+      {entry.details.nota && <p className="pre-line">Lo hecho: {entry.details.nota}</p>}
       {Array.isArray(entry.details.changes) ? <ul>{entry.details.changes.map((change) => <li key={change.punto}>
         Punto {change.punto}: {change.antes ? <><s>{change.antes}</s> → </> : ''}<strong>{change.ahora || 'sin emparejar'}</strong></li>)}</ul>
         : entry.details.changes && <ul>{Object.entries(entry.details.changes).map(([field, change]) => <li key={field}>
         {FIELDS[field] || field}: <s>{shown(field, change.antes)}</s> → <strong>{shown(field, change.ahora)}</strong></li>)}</ul>}
     </li>)}</ol> : <p className="muted">Sin movimientos registrados.</p>}</div>
   </section>;
+}
+
+/** Solicitudes de corrección pendientes del documento: las ven todos; las atienden jefatura, supervisión o administración. */
+function PendingCorrections({ api, base, letterId, version, corrector, resolve }: PageContext & {
+  letterId: string; version: number; corrector: boolean; resolve: (entry: CorrectionRequest) => void;
+}) {
+  return <Remote<CorrectionRequest[]> key={version} api={api} path={`${base}/correction-requests?status=pendiente&letter_id=${letterId}`}>
+    {(entries) => entries.length ? <section className="card correction-requests"><header className="card-header"><div>
+      <h2>Correcciones solicitadas ({entries.length})</h2>
+      <p>{corrector ? 'Revise cada pedido, corrija con «Corregir datos» (u otra opción de la ficha) y márquelo como atendido.'
+        : 'Pendientes de revisión por el jefe de comisión o el supervisor.'}</p></div></header>
+      <ul className="correction-list">{entries.map((entry) => <li key={entry.id}>
+        <div><span className="muted"><strong>{entry.requester}</strong> · {displayDate(entry.created)}</span>
+          <p className="pre-line">{entry.text}</p></div>
+        {corrector && <button className="button secondary compact" onClick={() => resolve(entry)}><CheckCircle2 size={15} />Marcar como atendida</button>}
+      </li>)}</ul>
+    </section> : null}
+  </Remote>;
+}
+
+/** El integrante describe el error: la solicitud queda pendiente para jefatura y supervisión. */
+function AskCorrectionDialog({ api, base, sheet, close, onSaved }: PageContext & { sheet: LetterSheet; close: () => void; onSaved: () => void }) {
+  return <Modal title={`Solicitar corrección de ${sheet.paper_code || letterTitle(sheet)}`} close={close}>
+    <Form close={close} label="Enviar solicitud" onSave={async (form) => {
+      await api(`${base}/correspondence/${sheet.id}/correction-requests`, json('POST', { text: value(form, 'text') }));
+      onSaved();
+    }}>
+      <Message kind="info" value="Las correcciones las hace el jefe de comisión, el supervisor o la administración, para el control de lo registrado. Indique qué está mal y cuál es el dato correcto." />
+      <Field label="¿Qué hay que corregir?"><textarea name="text" rows={5} required minLength={5} maxLength={4000}
+        placeholder="Ej. No quedó vinculado como respuesta del Oficio N.° 123-2026-CG/… (C1.1.2). Responde a los puntos 1 al 4." /></Field>
+    </Form>
+  </Modal>;
+}
+
+/** Jefatura o supervisión cierran la solicitud con una nota de lo hecho. */
+function ResolveCorrectionDialog({ api, base, entry, close, onSaved }: PageContext & {
+  entry: CorrectionRequest; close: () => void; onSaved: () => void;
+}) {
+  return <Modal title="Marcar solicitud como atendida" close={close}>
+    <Form close={close} label="Marcar como atendida" onSave={async (form) => {
+      await api(`${base}/correction-requests/${entry.id}/resolve`, json('POST', { resolution: value(form, 'resolution') }));
+      onSaved();
+    }}>
+      <p><strong>{entry.requester}</strong> pidió: <span className="pre-line">{entry.text}</span></p>
+      <Field label="Lo hecho (opcional)"><textarea name="resolution" rows={3} maxLength={4000}
+        placeholder="Ej. Se vinculó como respuesta del C1.1.2." /></Field>
+    </Form>
+  </Modal>;
 }

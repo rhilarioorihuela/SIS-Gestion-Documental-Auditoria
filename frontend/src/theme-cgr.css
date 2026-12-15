@@ -440,3 +440,10 @@ ol.steps li { display: list-item; }
 .costs-pager { justify-content: flex-end; align-items: center; gap: 10px; padding: 0 18px 16px; }
 .text-danger { color: var(--rojo); font-weight: 600; }
 @media (max-width: 1000px) { .costs-grid { grid-template-columns: 1fr; } }
+
+/* Correcciones solicitadas por los integrantes (ficha del documento y tablero) */
+.correction-requests h2 { display: flex; align-items: center; gap: 8px; }
+.correction-list { list-style: none; margin: 0; padding: 0 24px 20px; display: grid; gap: 10px; }
+.correction-list li { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 12px 16px;
+  border-left: 3px solid #e9a23b; background: #fffaf0; border-radius: 6px; }
+.correction-list li p { margin: 4px 0 0; }

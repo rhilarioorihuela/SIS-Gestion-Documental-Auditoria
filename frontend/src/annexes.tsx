@@ -34,8 +34,10 @@ function matches(file: AnnexFile, filter: Filter, text: string) {
  * Anexos de un documento recibido: el árbol de carpetas con que llegó y a qué punto del requerimiento responde cada archivo.
  * La IA propone (lectura escalonada) y el auditor confirma, rechaza o relaciona a mano.
  */
-export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly, close }: {
-  api: Client; base: string; fetchFile: FileFetcher; letterId: string; receipt?: Receipt; readOnly: boolean; close: () => void;
+export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly, corrector = false, close }: {
+  api: Client; base: string; fetchFile: FileFetcher; letterId: string; receipt?: Receipt; readOnly: boolean;
+  /** Jefatura, supervisión o administración: retiran o reemplazan archivos y cambian relaciones confirmadas. */
+  corrector?: boolean; close: () => void;
 }) {
   const path = `${base}/correspondence/${letterId}/annexes`;
   const [panel, setPanel] = useState<AnnexPanel>();
@@ -180,8 +182,8 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
             <Sparkles size={15} />Relacionar con IA ({pending.length} sin relacionar · aprox. US$ {panel.estimate.usd.toFixed(3)})</button>}
           {sure.length > 0 && <button className="button secondary compact" onClick={() => review(sure, 'confirmada')}>
             <Check size={15} />Confirmar las {sure.length} propuestas de confianza alta</button>}
-          {files.some((file) => file.relations.length) && <button className="button secondary compact danger-text annex-clear" onClick={clearAll}>
-            <Eraser size={15} />Quitar todas las relaciones</button>}
+          {files.some((file) => file.relations.length) && (corrector || !files.some((file) => file.relations.some((relation) => relation.state === 'confirmada')))
+            && <button className="button secondary compact danger-text annex-clear" onClick={clearAll}><Eraser size={15} />Quitar todas las relaciones</button>}
         </>}
       </div>}
 
@@ -202,7 +204,7 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
         {[...folders.entries()].map(([folder, entries]) => <details key={folder || '_'} open={folders.size <= 12}>
           <summary>{folder ? <><Folder size={15} /><span className="folder-path">{folder.split('/').join(' / ')}</span></> : <><FileText size={15} /><span>Archivos sin carpeta</span></>}
             <span className="muted">({entries.length})</span></summary>
-          {entries.map((file) => <FileRow key={file.document_id} file={file} tools={{ api, base, fetchFile }} panel={panel} points={points} canRelate={canRelate} canEdit={canEdit && !uploading}
+          {entries.map((file) => <FileRow key={file.document_id} file={file} tools={{ api, base, fetchFile }} panel={panel} points={points} canRelate={canRelate} canEdit={canEdit && !uploading} corrector={corrector}
             replace={(upload) => fileAction(() => {
               const body = new FormData(); body.append('file', upload);
               return api(`${path}/${file.occurrence_id}/replace`, { method: 'POST', body });
@@ -232,8 +234,8 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
 
 type Points = Map<string, { id: string; numeral: string; summary: string; text: string; code: string }>;
 
-function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, retire, complement, open, review, add, edit }: {
-  file: AnnexFile; tools: PartTools; panel: AnnexPanel; points: Points; canRelate: boolean; canEdit: boolean; open: () => void;
+function FileRow({ file, tools, panel, points, canRelate, canEdit, corrector, replace, retire, complement, open, review, add, edit }: {
+  file: AnnexFile; tools: PartTools; panel: AnnexPanel; points: Points; canRelate: boolean; canEdit: boolean; corrector: boolean; open: () => void;
   replace: (upload: File) => void; retire: () => void; complement: (target: string | null) => void;
   review: (relations: AnnexRelation[], state: AnnexRelation['state']) => void;
   add: (body: RelationBody) => Promise<void>;
@@ -249,7 +251,7 @@ function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, reti
       <button className="link-button annex-name" onClick={open} title="Abrir en pestaña nueva">{file.name}<ExternalLink size={12} /></button>
       <span className="muted annex-meta">{file.main ? 'Documento principal · ' : ''}{fileSize(file.size)}
         {file.status !== 'completo' && ` · lectura de texto: ${file.status}`}
-        {canEdit && !file.main && <span className="annex-file-actions">
+        {canEdit && corrector && !file.main && <span className="annex-file-actions">
           <label className="link-button small-link" title="Cambiar por el archivo correcto (conserva el código)"><RefreshCw size={12} /> Reemplazar
             <input type="file" hidden onChange={(event) => { const upload = event.target.files?.[0]; event.target.value = ''; if (upload) replace(upload); }} /></label>
           <button className="link-button small-link danger-text" onClick={retire} title="Retirar el archivo (libera su código)"><Trash2 size={12} /> Retirar</button>
@@ -273,9 +275,9 @@ function FileRow({ file, tools, panel, points, canRelate, canEdit, replace, reti
           {canRelate && relation.state === 'propuesta' && <>
             <button aria-label="Confirmar" title="Confirmar tal como está" onClick={() => review([relation], 'confirmada')}><Check size={13} /></button>
             <button aria-label="Rechazar" title="Rechazar" onClick={() => review([relation], 'rechazada')}><X size={13} /></button></>}
-          {canRelate && <button aria-label="Cambiar punto o tipo" title="Cambiar el punto o el tipo (Directa, Parcial…) y confirmar"
+          {canRelate && (corrector || relation.state !== 'confirmada') && <button aria-label="Cambiar punto o tipo" title="Cambiar el punto o el tipo (Directa, Parcial…) y confirmar"
             onClick={() => { setAdding(false); setEditing(relation); }}><Pencil size={12} /></button>}
-          {canRelate && relation.state !== 'propuesta' && <button aria-label="Volver a revisar" title="Volver a propuesta" onClick={() => review([relation], 'propuesta')}><Undo2 size={13} /></button>}
+          {canRelate && relation.state === 'rechazada' || (canRelate && corrector && relation.state === 'confirmada') ? <button aria-label="Volver a revisar" title="Volver a propuesta" onClick={() => review([relation], 'propuesta')}><Undo2 size={13} /></button> : null}
         </span>;
       })}
         {canRelate && !adding && <button className="link-button small-link" onClick={() => { setEditing(undefined); setAdding(true); }}><Plus size={13} /> Punto</button>}

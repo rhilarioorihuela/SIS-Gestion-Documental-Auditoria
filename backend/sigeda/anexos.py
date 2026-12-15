@@ -342,6 +342,8 @@ def add_relation(letter_id: str, document_id: str, data: RelationInput, ctx: Acc
     existing = ctx.db.scalar(ctx.query(m.Evidence).where(
         m.Evidence.document_id == document_id, m.Evidence.request_id == request["id"],
         m.Evidence.item_id.is_(None) if item_id is None else m.Evidence.item_id == item_id).limit(1))
+    if existing and existing.state == "confirmada" and existing.relation_type != data.relation_type:
+        ctx.require_corrector()  # cambia una relación ya confirmada
     if existing:
         existing.relation_type, existing.state, existing.reviewer_id = data.relation_type, "confirmada", ctx.user_id
         existing.justification = data.justification or existing.justification
@@ -369,6 +371,8 @@ def review(letter_id: str, data: ReviewInput, ctx: Access):
     relations = list(ctx.db.scalars(ctx.query(m.Evidence).where(m.Evidence.id.in_(ids))))
     if len(relations) != len(set(ids)) or any(r.request_id not in requests or r.document_id not in documents for r in relations):
         raise HTTPException(422, "Hay relaciones que no pertenecen a este documento.")
+    if any(relation.state == "confirmada" and data.state != "confirmada" for relation in relations):
+        ctx.require_corrector()  # rechazar o devolver a propuesta lo ya confirmado
     for relation in relations:
         relation.state = data.state
         relation.reviewer_id = ctx.user_id if data.state != "propuesta" else None
@@ -382,6 +386,8 @@ def edit_relation(letter_id: str, relation_id: str, data: RelationInput, ctx: Ac
     """El auditor corrige el punto o el tipo de una relación (propuesta de la IA o ya confirmada): queda confirmada."""
     letter = editable_letter(ctx, letter_id)
     relation = ctx.get(m.Evidence, relation_id)
+    if relation.state == "confirmada":
+        ctx.require_corrector()  # las propuestas de la IA sí las corrige cualquier integrante
     requests = {request["id"]: request for request in answered_requests(ctx, letter)}
     if relation.request_id not in requests or not any(item.document_id == relation.document_id for item in letter_files(ctx, letter)):
         raise HTTPException(422, "La relación no pertenece a este documento.")
@@ -424,6 +430,8 @@ def clear_relations(letter_id: str, ctx: Access):
     """Quita de una vez todas las relaciones con puntos de los archivos del documento (paso previo para anularlo)."""
     letter = editable_letter(ctx, letter_id)
     relations = list(ctx.db.scalars(vigencia.letter_relations(ctx, letter)))
+    if any(relation.state == "confirmada" for relation in relations):
+        ctx.require_corrector()
     codes = {item.document_id: item.paper_code for item in letter_files(ctx, letter)}
     numerals = {item.id: item.numeral for item in ctx.db.scalars(ctx.query(m.Item).where(
         m.Item.id.in_([relation.item_id for relation in relations if relation.item_id])))}
@@ -531,6 +539,7 @@ def redirect_complements(ctx, letter, old_id, new_id):
 @audits.post("/correspondence/{letter_id}/annexes/{occurrence_id}/replace", status_code=201)
 def replace_file(letter_id: str, occurrence_id: str, ctx: Access, file: Annotated[UploadFile, File()]):
     """Cambia un archivo equivocado por el correcto: conserva su código y su ruta de carpetas."""
+    ctx.require_corrector()
     letter = editable_letter(ctx, letter_id)
     old = active_file(ctx, letter, occurrence_id)
     if old.seq == papers.MAIN:
@@ -555,6 +564,7 @@ def replace_file(letter_id: str, occurrence_id: str, ctx: Access, file: Annotate
 
 @audits.post("/correspondence/{letter_id}/annexes/{occurrence_id}/retire")
 def retire_file(letter_id: str, occurrence_id: str, ctx: Access):
+    ctx.require_corrector()
     letter = editable_letter(ctx, letter_id)
     occurrence = active_file(ctx, letter, occurrence_id)
     if occurrence.seq == papers.MAIN:

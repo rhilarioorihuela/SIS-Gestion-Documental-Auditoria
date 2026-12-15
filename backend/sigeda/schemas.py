@@ -261,6 +261,9 @@ class LetterCorrection(Input):
     letter_type: LetterType | None = None
     letter_type_other: LetterTypeOther = None
     related: list[RelatedLink] | None = Field(default=None, max_length=40)  # None: no se modifican
+    # Documento recibido: oficios que responde, de cuáles pide ampliar el plazo, a qué complementa y antecedentes.
+    links: list["IncomingLink"] | None = Field(default=None, max_length=40)  # None: no se modifican
+    requested_days: Annotated[int, Field(ge=1, le=260)] | None = None
     reason: Reason
 
     @model_validator(mode="after")
@@ -273,6 +276,8 @@ class LetterCorrection(Input):
             unique_related(self.related)
             if any(link.kind == "concede_ampliacion" for link in self.related):
                 raise ValueError("Los oficios cuyo plazo se amplía se corrigen en «Ampliación de plazo».")
+        if self.links is not None:
+            unique_related(self.links)
         return self
 
 
@@ -394,3 +399,6 @@ class SearchInput(Input):
     query: Annotated[str, Field(min_length=1, max_length=250)]
     group: Code | None = None
     mode: Literal["textual", "hibrida"] = "textual"
+
+
+LetterCorrection.model_rebuild()  # resuelve IncomingLink, definido más abajo

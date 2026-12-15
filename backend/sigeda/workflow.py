@@ -614,6 +614,8 @@ def add_office_evidence(request_id: str, data: s.EvidenceInput, ctx: Access):
 def review_evidence(relation_id: str, data: s.EvidenceEdit, ctx: Access):
     relation = ctx.get(m.Evidence, relation_id)
     vigencia.ensure_active(ctx, ctx.get(m.Request, relation.request_id))
+    if relation.state == "confirmada" and data.state != "confirmada":
+        ctx.require_corrector()  # cambiar una relación ya confirmada es una corrección
     relation.state, relation.justification = data.state, data.justification
     relation.reviewer_id = ctx.user_id if data.state != "propuesta" else None
     stale(ctx, relation.request_id, relation.item_id)

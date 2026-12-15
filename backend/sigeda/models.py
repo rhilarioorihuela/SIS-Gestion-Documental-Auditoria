@@ -671,3 +671,18 @@ class AIUsage(Scoped, Base):
     request_id: Mapped[str | None] = mapped_column(String(120))
     ok: Mapped[bool] = mapped_column(Boolean, default=True)
     error: Mapped[str] = mapped_column(String(300), default="")
+
+
+class CorrectionRequest(Scoped, Base):
+    """Pedido de un integrante para que jefatura o supervisión corrija un documento registrado. Migración 0020."""
+
+    __tablename__ = "correction_requests"
+    __table_args__ = scoped(ref("letter_id", "correspondence"))
+    letter_id: Mapped[str] = mapped_column(String(36))
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    text: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(20), default="pendiente")
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    resolved: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolution: Mapped[str] = mapped_column(Text, default="")
