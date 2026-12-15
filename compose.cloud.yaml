@@ -20,9 +20,11 @@ services:
       DEMO_MODE: ${DEMO_MODE:-false}
       AUTH_MODE: ${AUTH_MODE:-local}
       STORAGE_DIR: /storage
+      # Dirección pública para los enlaces individuales de descarga que entrega obtener_documento.
+      SIGEDA_MCP_URL: https://${SIGEDA_HOST:?Defina SIGEDA_HOST en .env}
     volumes:
-      - demo:/storage
-    mem_limit: 384m
+      - demo:/storage:ro   # el MCP solo lee los originales
+    mem_limit: 512m   # imágenes de páginas y archivos incrustados
     restart: unless-stopped
     depends_on:
       migrate:

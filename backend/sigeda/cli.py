@@ -107,12 +107,17 @@ def main(argv=None):
     release.add_argument("--email", required=True)
     relink = commands.add_parser("vincular-referencias", help="Vincula los documentos citados en oficios ya registrados.")
     relink.add_argument("--aplicar", action="store_true", help="Registra los vínculos (sin esto, solo los muestra).")
+    demo = commands.add_parser("demo-evaluacion", help="Crea un expediente ficticio para probar la evaluación con ChatGPT.")
+    demo.add_argument("--como", required=True, help="Código de la auditoría cuya comisión se copia (p. ej. ADE-2026-1).")
     arguments = parser.parse_args(argv)
     with Session(create_engine(ADMIN_DATABASE_URL)) as db, db.begin():
         if arguments.command == "create-admin":
             create_admin(db, arguments.email, arguments.name)
         elif arguments.command == "vincular-referencias":
             link_references(db, arguments.aplicar)
+        elif arguments.command == "demo-evaluacion":
+            from .demo_evaluacion import create
+            print(f"Auditoría de demostración creada: {create(db, arguments.como)}")
         else:
             unlock(db, arguments.email)
 

@@ -201,19 +201,19 @@ def audit_access(ctx):
 
 
 def chief(ctx):
-    if ctx.role not in CHIEF_ROLES:
-        raise HTTPException(403, "Solo la jefatura o la supervisión gestionan la conexión con ChatGPT.")
+    if ctx.role not in CHIEF_ROLES and not ctx.is_admin:
+        raise HTTPException(403, "Solo la jefatura, la supervisión o la administración gestionan la conexión con ChatGPT.")
 
 
 def access_view(ctx, session):
     """Estado de la conexión de la auditoría. La dirección completa (con la clave) solo la ven jefatura y supervisión."""
     base = public_base()
-    view = {"exists": session is not None, "tunnel_url": base, "can_manage": ctx.role in CHIEF_ROLES}
+    view = {"exists": session is not None, "tunnel_url": base, "can_manage": ctx.role in CHIEF_ROLES or ctx.is_admin}
     if session is None:
         return view
     view.update(id=session.id, created=session.created, active=not session.revoked, last_used=session.last_used,
                 calls=session.calls, key_version=session.key_version)
-    if ctx.role in CHIEF_ROLES:
+    if ctx.role in CHIEF_ROLES or ctx.is_admin:
         path = f"/mcp/{ctx.audit_id}.{session.id}.{audit_secret(ctx.audit_id, session.id, session.key_version)}"
         view.update(path=path, url=f"{base}{path}" if base else None)
     return view

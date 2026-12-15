@@ -99,6 +99,23 @@
 | Supervisor con facultades de jefe | Prueba de flujo actualizada: el supervisor configura el calendario y edita feriados. Captura en Edge con el botón "Nuevo oficio emitido" visible. |
 | Tesseract | **No instalado aún**: la red bloquea GitHub para descargas automáticas. Sin él, los escaneados siguen el camino anterior (PDF a la IA). |
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: MCP entrega los originales sin esperar el OCR
+
+| Comprobación | Resultado |
+| --- | --- |
+| Suite completa (:8001, `sigeda_test`) | **39 aprobadas**. Nueva `test_mcp_delivers_originals_without_indexing` sobre el expediente ficticio (`demo_evaluacion.py`), sin ningún texto extraído por SADE: `indice_pedido` (8 numerales, el 7 con el Excel confirmado, 6 archivos, los no vinculados marcados); `leer_excel` lista hojas, encuentra «Código OEI/AEI/AOI» en `POI 2024!A4`, `C4`, `E4` y lee `A4:I11` con coordenadas; `leer_paginas` indica que la p. 3 del escaneo no tiene texto y la entrega como JPEG; el oficio se lee por texto digital (numeral 7); `obtener_documento` devuelve el Excel incrustado y un enlace que descarga el mismo archivo, rechaza una firma alterada y deja de servir al pausar la conexión; un código ajeno al pedido da error. |
+| Frontend | `npm run build` sin errores (texto sugerido para ChatGPT y citas por hoja y rango). |
+
+### Prueba de aceptación en ChatGPT (por completar con el usuario)
+
+| Formato | Mecanismo probado | ¿Lo abrió ChatGPT? |
+| --- | --- | --- |
+| Oficio (PDF digital) | `leer_paginas` modo texto | pendiente |
+| Excel sin indexar | `leer_excel` (buscar y rango) | pendiente |
+| Excel original | `obtener_documento`: recurso incrustado / enlace de 15 min | pendiente |
+| PDF escaneado | `leer_paginas` modo imagen (p. 3) | pendiente |
+| PDF completo | `obtener_documento`: recurso incrustado / enlace de 15 min | pendiente |
+
 ## Versión 0.3 (en desarrollo) — 14 de diciembre de 2026: una conexión MCP por auditoría
 
 | Comprobación | Resultado |

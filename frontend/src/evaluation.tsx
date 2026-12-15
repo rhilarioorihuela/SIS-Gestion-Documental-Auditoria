@@ -15,9 +15,12 @@ export const COVERAGE: Record<Coverage, { label: string; tone: string }> = {
 };
 const ORIGIN: Record<string, string> = { manual: 'auditor', ia_externa_revisada: 'propuesta de IA revisada por el auditor' };
 const prompt = (pedido: string) => `Conéctate a SADE y evalúa el pedido ${pedido}: punto por punto, si lo que envió la entidad atiende completamente lo que pidió la comisión.
-1) Usa listar_puntos y listar_documentos con pedido = ${pedido}. 2) Lee los documentos necesarios (leer_documento, buscar_texto).
-3) Para cada punto dime: completa, parcial, sin evidencia o no evaluable; qué falta exactamente; y el sustento (código del archivo y páginas).
-4) Cuando te lo confirme, registra cada conclusión con proponer_evaluacion.`;
+1) Usa indice_pedido con pedido = ${pedido}: numerales, respuestas y todos los archivos (también los no vinculados).
+2) Lee tú los archivos desde su original aunque SADE no tenga su texto: leer_paginas (modo imagen para los escaneos), leer_excel u obtener_documento.
+3) Para cada numeral dime: completa, parcial, sin evidencia o no evaluable; qué falta exactamente; y el sustento (código del archivo con la página, o la hoja y el rango de celdas). Si un archivo recibido no se puede abrir, indícalo como «pendiente de verificación».
+4) Solo cuando te lo confirme, registra cada conclusión con proponer_evaluacion.`;
+// Ubicación citada: «3-4» es página; «POI 2024!A4:E14» es hoja y rango y se muestra tal cual.
+const place = (value: string) => ` (${/^\d/.test(value) ? 'pág. ' : ''}${value})`;
 
 function CoverageBadge({ value }: { value: Coverage }) {
   return <span className={`badge badge-${COVERAGE[value].tone}`}><span />{COVERAGE[value].label}</span>;
@@ -27,7 +30,7 @@ function Citations({ value }: { value: EvaluationCitation[] }) {
   const cited = value.filter((entry) => entry.codigo);
   if (!cited.length) return null;
   return <span className="muted block">Sustento: {cited.map((entry, index) => <span key={index} title={entry.cita || ''}>
-    {index > 0 && '; '}<span className="mono">{entry.codigo}</span>{entry.paginas ? ` (pág. ${entry.paginas})` : ''}</span>)}</span>;
+    {index > 0 && '; '}<span className="mono">{entry.codigo}</span>{entry.paginas ? place(entry.paginas) : ''}</span>)}</span>;
 }
 
 const copy = (text: string) => navigator.clipboard?.writeText(text);
@@ -156,7 +159,7 @@ function EvaluateDialog({ api, base, target, close, done }: { api: PageContext['
         <textarea rows={4} maxLength={6000} value={missing} onChange={(event) => setMissing(event.target.value)} /></Field>
       <Field label="Limitaciones u observaciones (opcional)">
         <textarea rows={2} maxLength={6000} value={limitations} onChange={(event) => setLimitations(event.target.value)} /></Field>
-      {citations.length > 0 && <p className="muted">Sustento propuesto: {citations.map((entry) => `${entry.codigo}${entry.paginas ? ` (pág. ${entry.paginas})` : ''}`).join('; ')}.
+      {citations.length > 0 && <p className="muted">Sustento propuesto: {citations.map((entry) => `${entry.codigo}${entry.paginas ? place(entry.paginas) : ''}`).join('; ')}.
         Se guarda junto con los archivos confirmados del punto.</p>}
       {error && <Message value={error} />}
     </div>

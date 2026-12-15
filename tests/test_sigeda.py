@@ -1,5 +1,6 @@
 from datetime import date, timedelta
 from io import BytesIO
+import json
 import os
 import shutil
 import time
@@ -1361,3 +1362,70 @@ def test_corrections_by_chief_and_incoming_links(context):
     assert admin.call("GET", f"{base}/correction-requests") == []
     actions = [entry["action"] for entry in admin.call("GET", f"{base}/correspondence/{letter}")["history"]]
     assert "correccion_solicitada" in actions and "correccion_atendida" in actions
+
+
+def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
+    """La IA externa lee la evidencia desde el original aunque SADE no la haya leído (expediente de demostración):
+    índice del pedido, Excel por hoja y rango, PDF escaneado como imagen, original incrustado y enlace temporal."""
+    import base64
+    import io
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session as DbSession
+    from sigeda import demo_evaluacion
+    from sigeda.mcp_server import app as mcp_app
+
+    monkeypatch.setenv("SIGEDA_MCP_URL", "https://sade.prueba")
+    admin, _, base, _ = context
+    template = next(entry for entry in admin.call("GET", "/audits") if base.endswith(entry["id"]))["code"]
+    with DbSession(create_engine(os.environ["ADMIN_DATABASE_URL"])) as db, db.begin():
+        code = demo_evaluacion.create(db, template, name=f"Demostración MCP {uuid4().hex[:6]}")
+    demo = next(entry for entry in admin.call("GET", "/audits") if entry["code"] == code)
+    demo_base = f"/audits/{demo['id']}"
+    session = admin.call("POST", f"{demo_base}/ai-access", 201)
+    mcp = TestClient(mcp_app)
+    call = lambda name, **args: mcp.post(session["path"], json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                                 "params": {"name": name, "arguments": args}}).json()["result"]
+    data = lambda result: json.loads(result["content"][0]["text"])
+    names = {tool["name"] for tool in mcp.post(session["path"], json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).json()["result"]["tools"]}
+    assert {"indice_pedido", "obtener_documento", "leer_paginas", "leer_excel"} <= names
+    pedido = data(call("listar_pedidos"))[0]["pedido"]
+
+    # Índice: numerales con su texto, respuestas e inventario completo; nada leído aún por SADE
+    index = data(call("indice_pedido", pedido=pedido))
+    seventh = next(point for point in index["numerales"] if point["PUNTO"] == "7")
+    assert "OEI" in seventh["TEXTO_SOLICITADO"] and seventh["ARCHIVOS_RELACIONADOS"][0]["ESTADO_VALIDACION"] == "CONFIRMADA"
+    files = {entry["NOMBRE_ORIGINAL"]: entry for entry in index["archivos"]["lista"]}
+    assert index["archivos"]["total"] == 6 and len(index["respuestas"]) == 1
+    assert all(entry["TEXTO_EN_SADE"].startswith("0 fragmento") for entry in files.values())
+    excel, scan = files["POI_2024_articulacion.xlsx"]["ID_DOCUMENTO"], files["Mapa_de_procesos_escaneado.pdf"]
+    assert scan["SIN_VINCULAR_A_PUNTO"] and files["POI_2024_articulacion.xlsx"]["RELACIONES"][0]["PUNTO"] == "7"
+
+    # Excel pendiente de indexación: hojas, búsqueda con coordenadas y rango
+    assert "POI 2024" in [sheet["hoja"] for sheet in data(call("leer_excel", pedido=pedido, codigo=excel))["hojas"]]
+    found = data(call("leer_excel", pedido=pedido, codigo=excel, buscar="Código"))["encontradas"]
+    assert {(cell["hoja"], cell["celda"]) for cell in found} >= {("POI 2024", "A4"), ("POI 2024", "C4"), ("POI 2024", "E4")}
+    rows = data(call("leer_excel", pedido=pedido, codigo=excel, hoja="POI 2024", rango="A4:I11"))["celdas_por_fila"]
+    assert rows[1]["E5"] == "AOI00012345" and "I7" not in rows[3]  # una AOI sin presupuesto
+
+    # PDF escaneado: sin texto digital en la p. 3; se entrega como imagen
+    text_pages = call("leer_paginas", pedido=pedido, codigo=scan["ID_DOCUMENTO"], desde=3, hasta=3)["content"][0]["text"]
+    assert "sin texto digital" in text_pages
+    images = call("leer_paginas", pedido=pedido, codigo=scan["ID_DOCUMENTO"], desde=3, hasta=3, modo="imagen")["content"]
+    picture = next(part for part in images if part["type"] == "image")
+    assert picture["mimeType"] == "image/jpeg" and base64.b64decode(picture["data"])[:2] == b"\xff\xd8"
+    oficio = files[next(name for name in files if name.startswith("Oficio 900"))]["ID_DOCUMENTO"]
+    assert "7. Plan Operativo Institucional" in call("leer_paginas", pedido=pedido, codigo=oficio)["content"][0]["text"]
+
+    # Original: incrustado y con enlace individual que se anula al pausar la conexión
+    original = call("obtener_documento", pedido=pedido, codigo=excel)["content"]
+    blob = next(part for part in original if part["type"] == "resource")["resource"]["blob"]
+    assert load_workbook(io.BytesIO(base64.b64decode(blob)))["POI 2024"]["E4"].value == "Código AOI"
+    link = next(part for part in original if part["type"] == "resource_link")["uri"]
+    path = link.removeprefix("https://sade.prueba")
+    downloaded = mcp.get(path)
+    assert downloaded.status_code == 200 and downloaded.content == base64.b64decode(blob)
+    assert mcp.get(path[:-3] + "xyz").status_code == 404
+    assert call("leer_excel", pedido=pedido, codigo="C9.9.9")["isError"]
+    admin.call("POST", f"{demo_base}/ai-access/pause", json={"paused": True})
+    assert mcp.get(path).status_code == 404
