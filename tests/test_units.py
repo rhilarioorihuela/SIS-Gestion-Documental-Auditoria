@@ -164,9 +164,38 @@ def test_outgoing_extension_proposal():
     assert [(r["letter_id"], r["kind"]) for r in result["related"]] == [
         ("r1", "concede_ampliacion"), ("r2", "concede_ampliacion"), ("e1", "responde")]  # lo de la entidad se responde
     assert result["extension"] == {"decision": "parcial", "days": 5, "requested_days": 10}
-    assert result["reference"] == "Oficio N° 368-2026-GRL/GGR; Ley N° 27785"
+    assert result["reference"] == "Oficio N° 368-2026-GRL/GGR\nLey N° 27785"  # una referencia por línea
+    assert result["letter_type_other"] is None
     denied = normalize({**data, "ampliacion": {"decision": "denegada", "dias_concedidos": 3, "dias_solicitados": None}}, letters)
     assert denied["extension"]["days"] is None
+
+
+def test_outgoing_full_reference_and_other_types():
+    """Referencia completa (literales a), b), c) y muchas citas) y tipos «acreditación» y «otro»."""
+    import pytest
+    from pydantic import ValidationError
+    from sigeda import schemas as s
+    from sigeda.oficios import normalize
+
+    literals = [f"{chr(97 + n)}) Oficio N.° {n + 1:03d}-2026-CG/ADE de fecha {n + 1} de octubre de 2026, mediante el cual "
+                "se solicitó información sobre el sistema de control interno" for n in range(12)]
+    base = {"tipo_documento": "Oficio", "numero": "010-2026-CG/ADE", "fecha": "2026-11-02", "asunto": "Remite informe",
+            "entidad_destinataria": "GRL", "destinatario_nombre": None, "destinatario_cargo": None,
+            "documentos_citados": [], "ampliacion": None, "solicita_informacion": False, "plazo_dias_habiles": None,
+            "puntos": [], "referencias": literals, "observaciones": ""}
+    result = normalize({**base, "tipo_oficio": "otro", "tipo_oficio_otro": "Remisión de informe"}, [])
+    assert result["reference"].split("\n") == literals and len(result["reference"]) > 250
+    assert (result["letter_type"], result["letter_type_other"]) == ("otro", "Remisión de informe")
+    assert normalize({**base, "tipo_oficio": "otro", "tipo_oficio_otro": None}, [])["letter_type_other"] == "Por precisar"
+    accredit = normalize({**base, "tipo_oficio": "acreditacion", "tipo_oficio_otro": "x"}, [])
+    assert (accredit["letter_type"], accredit["letter_type_other"]) == ("acreditacion", None)
+
+    form = {"entity": "GRL", "subject": "Remite informe", "reference": result["reference"]}
+    with pytest.raises(ValidationError, match="qué tipo de oficio"):
+        s.OutgoingAccept(**form, letter_type="otro")
+    accepted = s.OutgoingAccept(**form, letter_type="otro", letter_type_other="Remisión de informe")
+    assert accepted.reference == result["reference"]
+    assert s.OutgoingAccept(**form, letter_type="acreditacion", letter_type_other="x").letter_type_other is None
 
 
 def test_outgoing_pdf_source(tmp_path, monkeypatch):

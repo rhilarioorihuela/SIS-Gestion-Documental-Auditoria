@@ -29,10 +29,10 @@ export interface Letter {
   part?: 1 | 2 | null; seq?: number | null; legacy_paper_code?: string | null; annulled?: boolean; annulled_code?: string | null;
   annulled_reason?: string | null; files?: LetterFile[]; links?: { kind: string; target_id: string }[];
 }
-export type LetterType = 'requerimiento' | 'ampliacion' | 'comunicacion';
+export type LetterType = 'requerimiento' | 'ampliacion' | 'comunicacion' | 'acreditacion' | 'otro';
 export interface OutgoingPoint { numeral: string; text: string; summary: string; reiterates?: string | null; reiterates_item_id?: string | null }
 export interface OutgoingProposal {
-  kind: string; number: string | null; issued: string | null; subject: string; entity: string | null; recipient_name?: string | null; recipient_role?: string | null; letter_type: LetterType;
+  kind: string; number: string | null; issued: string | null; subject: string; entity: string | null; recipient_name?: string | null; recipient_role?: string | null; letter_type: LetterType; letter_type_other?: string | null;
   related?: ProposedRelated[]; extension?: ExtensionProposal | null; reference?: string | null;
   reiterates?: string[]; requests_info: boolean; business_days: number | null; points: OutgoingPoint[];
   references: string[]; notes: string;
@@ -95,7 +95,7 @@ export interface HistoryEntry {
 }
 /** Ficha de una comunicación: datos, archivos, vínculos, requerimiento con sus puntos e historial. */
 export interface LetterSheet extends Letter {
-  letter_type?: LetterType | null; files: LetterFile[]; receipts: Receipt[];
+  letter_type?: LetterType | null; letter_type_other?: string | null; files: LetterFile[]; receipts: Receipt[];
   related: RelatedEntry[]; related_by: RelatedEntry[]; extension: ExtensionView | null;
   request: RequestRecord | null; history: HistoryEntry[];
   /** Documento recibido: si llegó dentro del plazo de cada oficio que responde. */

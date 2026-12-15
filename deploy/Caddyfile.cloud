@@ -1,0 +1,45 @@
+{
+	admin off
+	# Quien entra por la IP no envía nombre (SNI): se le muestra el certificado de la IP.
+	default_sni {$SIGEDA_IP}
+}
+
+# Publicación en internet (servidor en la nube) con certificados públicos de Let's Encrypt.
+# SIGEDA_HOST es el dominio (p. ej. sade-ade.lat) y SIGEDA_IP la IP fija del servidor (p. ej. 34.176.248.194).
+# El puerto 80 solo sirve para obtener los certificados y redirigir a HTTPS.
+(sade) {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	request_body {
+		max_size 70MB
+	}
+	# Conexión de ChatGPT (servidor MCP de solo lectura y propuestas; cada auditoría tiene su dirección con clave).
+	handle /mcp/* {
+		reverse_proxy mcp:8010 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+	handle {
+		reverse_proxy frontend:80 {
+			header_up X-Forwarded-Proto https
+		}
+	}
+}
+
+{$SIGEDA_HOST}, www.{$SIGEDA_HOST} {
+	import sade
+}
+
+# Acceso por la IP: Let's Encrypt solo emite certificados de corta duración para IP (perfil «shortlived», unos 6 días;
+# Caddy los renueva solo, también al encender). Lleva al dominio conservando la ruta y el método (308).
+{$SIGEDA_IP} {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	redir https://{$SIGEDA_HOST}{uri} 308
+}

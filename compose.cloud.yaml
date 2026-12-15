@@ -1,0 +1,50 @@
+# Publicación en un servidor en la nube (GCP) con nombre público, HTTPS de Let's Encrypt y la conexión MCP para ChatGPT.
+# Uso: docker compose -f compose.yaml -f compose.cloud.yaml up -d --build
+# Requiere en .env (scripts/init-env.sh): SIGEDA_HOST=<dominio>, SIGEDA_IP=<IP fija>, DEMO_MODE=false, AUTH_MODE=local
+# y secretos propios.
+# Nunca usar modo demostración en internet: las cuentas de prueba tienen una contraseña conocida.
+services:
+  frontend:
+    ports: !reset []
+  backend:
+    environment:
+      SIGEDA_MCP_URL: https://${SIGEDA_HOST:?Defina SIGEDA_HOST en .env}
+  mcp:
+    image: sigeda-backend:0.2
+    command: ["uvicorn", "sigeda.mcp_server:app", "--host", "0.0.0.0", "--port", "8010", "--proxy-headers",
+              "--forwarded-allow-ips", "*", "--no-server-header"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://sigeda_app:${APP_DB_PASSWORD}@db:5432/sigeda
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: ${JWT_SECRET}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      AUTH_MODE: ${AUTH_MODE:-local}
+      STORAGE_DIR: /storage
+    volumes:
+      - demo:/storage
+    mem_limit: 384m
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    networks: [data, web]
+  proxy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    environment:
+      SIGEDA_HOST: ${SIGEDA_HOST:?Defina SIGEDA_HOST en .env}
+      SIGEDA_IP: ${SIGEDA_IP:?Defina SIGEDA_IP en .env (IP fija del servidor)}
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./deploy/Caddyfile.cloud:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      frontend:
+        condition: service_healthy
+    networks: [web]
+volumes:
+  caddy-data:
+  caddy-config:

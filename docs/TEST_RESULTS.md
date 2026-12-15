@@ -134,6 +134,14 @@
 | Suite completa contra la API de pruebas (:8001, base `sigeda_test`) | **16 aprobadas**. Nuevas: `test_national_holidays` (Semana Santa y feriados fijos) y `test_holidays` (permisos, duplicados 409, día no laborable, feriado regional que solo aplica con la región de la entidad, edición, eliminación y recálculo del vencimiento, carga de un año). |
 | Frontend | `npm run build` sin errores. Capturas en Edge de *Feriados* (jefe y supervisor), diálogo *Agregar día* y *Configuración*, sin errores de página. |
 
+## Referencia completa y tipos de oficio — 14 de diciembre de 2026
+
+| Comprobación | Resultado |
+| --- | --- |
+| Migración `0018` | Aplicada en `sigeda_test` y en la base de trabajo (respaldo previo `sigeda-antes-0018-*.dump` y carpeta de archivos). `reference` pasa a TEXT; nueva columna `letter_type_other`. |
+| Suite completa (API de pruebas :8001) | **35 aprobadas**, incluida `test_outgoing_full_reference_and_other_types` (12 referencias en literales de más de 250 caracteres, «Otro» obligatorio con su descripción, «Acreditación»). |
+| Frontend | `npm run build` sin errores. Captura (Edge) de «Corregir datos» con tipo «Otro» y referencia en literales, sin errores de página. |
+
 ## Versión 0.3 (en desarrollo) — 10 de diciembre de 2026
 
 | Comprobación | Resultado |

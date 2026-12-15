@@ -10,6 +10,10 @@ Short = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, ma
 Long = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=12000)]
 Code = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Optional250 = Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None
+# Referencia de un documento: completa y tal como figura (puede tener varias líneas y literales a), b), c)).
+Reference = Annotated[str, StringConstraints(strip_whitespace=True, max_length=6000)] | None
+LetterType = Literal["requerimiento", "ampliacion", "comunicacion", "acreditacion", "otro"]
+LetterTypeOther = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None
 # Motivo obligatorio de toda anulación o corrección: queda en la bitácora de la auditoría.
 Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=5, max_length=1000)]
 
@@ -165,6 +169,15 @@ class ExtensionRegistration(ExtensionGrant):
     reason: Reason | None = None
 
 
+def other_type(letter_type, other):
+    """«Otro» exige decir qué tipo de oficio es; los demás tipos no llevan ese texto."""
+    if letter_type != "otro":
+        return None
+    if not other:
+        raise ValueError("Indique qué tipo de oficio es (por ejemplo «Citación a reunión» o «Remisión de informe»).")
+    return other
+
+
 def unique_related(links):
     keys = [(link.letter_id, link.kind) for link in links]
     if len(set(keys)) != len(keys):
@@ -182,8 +195,9 @@ class OutgoingAccept(Input):
     recipient_role: Annotated[str, StringConstraints(strip_whitespace=True, max_length=250)] | None = None
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
     comment: str = Field(default="", max_length=12000)
-    letter_type: Literal["requerimiento", "ampliacion", "comunicacion"]
-    reference: Optional250 = None
+    letter_type: LetterType
+    letter_type_other: LetterTypeOther = None
+    reference: Reference = None
     related: list[RelatedLink] = Field(default_factory=list, max_length=40)
     extension: ExtensionGrant | None = None
     requests_info: bool = False
@@ -199,6 +213,7 @@ class OutgoingAccept(Input):
         if not self.requests_info:
             self.points = []
         self.number = self.number or None
+        self.letter_type_other = other_type(self.letter_type, self.letter_type_other)
         unique_related(self.related)
         extended = [link for link in self.related if link.kind == "concede_ampliacion"]
         if self.letter_type == "ampliacion":
@@ -222,7 +237,7 @@ class LetterInput(Input):
     entity: Short
     subject: Annotated[str, Field(min_length=1, max_length=350)]
     unit: Short | None = None
-    reference: Short | None = None
+    reference: Reference = None
     comment: str = Field(default="", max_length=12000)
 
 
@@ -240,10 +255,11 @@ class LetterCorrection(Input):
     recipient_name: Optional250 = None
     recipient_role: Optional250 = None
     unit: Optional250 = None
-    reference: Optional250 = None
+    reference: Reference = None
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
     comment: str = Field(default="", max_length=12000)
-    letter_type: Literal["requerimiento", "ampliacion", "comunicacion"] | None = None
+    letter_type: LetterType | None = None
+    letter_type_other: LetterTypeOther = None
     related: list[RelatedLink] | None = Field(default=None, max_length=40)  # None: no se modifican
     reason: Reason
 
@@ -251,6 +267,8 @@ class LetterCorrection(Input):
     def blank_is_empty(self):
         for name in ("number", "recipient_name", "recipient_role", "unit", "reference"):
             setattr(self, name, getattr(self, name) or None)
+        if self.letter_type is not None:
+            self.letter_type_other = other_type(self.letter_type, self.letter_type_other)
         if self.related is not None:
             unique_related(self.related)
             if any(link.kind == "concede_ampliacion" for link in self.related):
@@ -319,7 +337,7 @@ class IncomingAccept(Input):
     entity: Short
     unit: Optional250 = None
     subject: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=350)]
-    reference: Optional250 = None
+    reference: Reference = None
     comment: str = Field(default="", max_length=12000)
     related: list[IncomingLink] = Field(default_factory=list, max_length=40)
     requested_days: Annotated[int, Field(ge=1, le=260)] | None = None

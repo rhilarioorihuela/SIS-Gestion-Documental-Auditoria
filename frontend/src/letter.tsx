@@ -7,7 +7,7 @@ import type {
 } from './api';
 import { json } from './api';
 import { ItemDialog, RemoveItemDialog } from './items';
-import { KINDS, LETTER_TYPES } from './outgoing';
+import { KINDS, LETTER_TYPES, REFERENCE_LENGTH, letterTypeLabel } from './outgoing';
 import type { PageContext } from './pages';
 import { DownloadButton, UploadDialog } from './repository';
 import {
@@ -67,11 +67,11 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
           <dt>Código</dt><dd className="mono">{sheet.paper_code || '—'}</dd>
           <dt>Documento</dt><dd>{letterTitle(sheet)}</dd>
           <dt>Fecha</dt><dd>{displayDate(sheet.issued)}</dd>
-          {emitted && <><dt>Tipo de oficio</dt><dd>{sheet.letter_type ? LETTER_TYPES[sheet.letter_type] : '—'}</dd></>}
+          {emitted && <><dt>Tipo de oficio</dt><dd>{letterTypeLabel(sheet.letter_type, sheet.letter_type_other)}</dd></>}
           <dt>{emitted ? 'Entidad notificada' : 'Entidad'}</dt><dd>{sheet.entity || '—'}</dd>
           {emitted && <><dt>Dirigido a</dt><dd>{[sheet.recipient_name, sheet.recipient_role].filter(Boolean).join(' · ') || '—'}</dd></>}
           {sheet.unit && <><dt>Unidad orgánica</dt><dd>{sheet.unit}</dd></>}
-          {sheet.reference && <><dt>Referencia</dt><dd>{sheet.reference}</dd></>}
+          {sheet.reference && <><dt>Referencia</dt><dd className="pre-line">{sheet.reference}</dd></>}
           <RelatedList entries={sheet.related} />
           <RelatedList entries={citedBy} incoming />
           {sheet.comment && <><dt>Observaciones</dt><dd className="pre-line">{sheet.comment}</dd></>}
@@ -233,6 +233,7 @@ function CorrectionDialog({ api, base, sheet, direction, close, onSaved }: PageC
   const emitted = direction === 'emitida';
   const kinds = [...new Set([sheet.kind, ...KINDS])];
   const editableRelations = ['reitera', 'responde', 'referencia'] as const;
+  const [letterType, setLetterType] = useState<string>(sheet.letter_type || '');
   const [related, setRelated] = useState<ProposedRelated[]>(() => sheet.related
     .filter((entry) => (editableRelations as readonly string[]).includes(entry.relation))
     .map((entry) => ({ kind: entry.relation as ProposedRelated['kind'], letter_id: entry.id })));
@@ -243,6 +244,7 @@ function CorrectionDialog({ api, base, sheet, direction, close, onSaved }: PageC
       recipient_role: emitted ? nullable(form, 'recipient_role') : sheet.recipient_role ?? null,
       unit: nullable(form, 'unit'), reference: nullable(form, 'reference'), subject: value(form, 'subject'), comment: value(form, 'comment'),
       ...(emitted ? { letter_type: nullable(form, 'letter_type') as LetterType | null,
+        letter_type_other: letterType === 'otro' ? nullable(form, 'letter_type_other') : null,
         related: related.filter((row) => row.letter_id).map((row) => ({ letter_id: row.letter_id, kind: row.kind })) } : {}),
       reason: value(form, 'reason'),
     }));
@@ -262,12 +264,16 @@ function CorrectionDialog({ api, base, sheet, direction, close, onSaved }: PageC
       <Field label="Cargo"><input name="recipient_role" maxLength={250} defaultValue={sheet.recipient_role || ''} /></Field>
     </div>}
     <div className="form-grid three">
-      {emitted ? <Field label="Tipo de oficio"><select name="letter_type" defaultValue={sheet.letter_type || ''}>
+      {emitted ? <Field label="Tipo de oficio"><select name="letter_type" value={letterType} onChange={(event) => setLetterType(event.target.value)}>
         {!sheet.letter_type && <option value="">Sin clasificar</option>}{Object.entries(LETTER_TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
         : <Field label="Entidad"><input name="entity" required maxLength={250} defaultValue={sheet.entity} /></Field>}
+      {emitted && letterType === 'otro' && <Field label="¿Qué tipo de oficio es?"><input name="letter_type_other" required maxLength={120}
+        defaultValue={sheet.letter_type_other || ''} placeholder="Ej. Remisión de informe" /></Field>}
       <Field label="Unidad orgánica"><input name="unit" maxLength={250} defaultValue={sheet.unit || ''} /></Field>
-      <Field label="Referencia"><input name="reference" maxLength={250} defaultValue={sheet.reference || ''} /></Field>
     </div>
+    <Field label="Referencia (completa, tal como figura; una línea por referencia o literal)">
+      <textarea name="reference" rows={Math.min(12, Math.max(3, (sheet.reference || '').split('\n').length + 1))} maxLength={REFERENCE_LENGTH}
+        defaultValue={sheet.reference || ''} /></Field>
     {emitted && <fieldset className="checks related-fieldset"><legend>Documentos relacionados</legend>
       <RelatedEditor rows={related} onChange={setRelated} letters={options} kinds={[...editableRelations]} />
       {sheet.letter_type === 'ampliacion' && <p className="muted">Los oficios cuyo plazo se amplía se corrigen con «Corregir ampliación».</p>}

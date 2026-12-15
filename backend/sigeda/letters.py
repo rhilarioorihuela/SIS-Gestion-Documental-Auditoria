@@ -17,7 +17,7 @@ from .workflow import (Access, audit_calendar, audits, chain_extensions, differe
                        late_business_days, request_view, request_views, row, today)
 
 CORRECTABLE = ("kind", "number", "issued", "entity", "recipient_name", "recipient_role", "unit", "reference",
-               "subject", "comment", "letter_type")
+               "subject", "comment", "letter_type", "letter_type_other")
 RELATION_LABELS = {"reitera": "reitera", "concede_ampliacion": "amplía el plazo", "responde": "responde",
                    "referencia": "antecedente"}
 # Dirección que debe tener el documento citado por un oficio emitido, según la relación.
@@ -262,6 +262,7 @@ def correct_letter(letter_id: str, data: s.LetterCorrection, ctx: Access):
     values = data.model_dump(include=set(CORRECTABLE))
     if not emitted:
         values.pop("letter_type")  # solo los oficios emitidos tienen tipo de oficio
+        values.pop("letter_type_other")
     changes = differences({key: getattr(letter, key) for key in values}, values)
     if data.related is not None and emitted:
         before, after = replace_related(ctx, letter, checked_related(ctx, letter, data.related), EDITABLE_RELATIONS)

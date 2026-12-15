@@ -13,7 +13,12 @@ import { openInNewTab } from './viewer';
 
 export const LETTER_TYPES: Record<LetterType, string> = {
   requerimiento: 'Requerimiento de información', ampliacion: 'Ampliación de plazo', comunicacion: 'Comunicación o coordinación',
+  acreditacion: 'Acreditación de la comisión', otro: 'Otro',
 };
+/** Etiqueta del tipo de oficio; si es «Otro», con lo que indicó el auditor o la IA. */
+export const letterTypeLabel = (type?: LetterType | null, other?: string | null) =>
+  !type ? '—' : type === 'otro' && other ? `Otro: ${other}` : LETTER_TYPES[type];
+export const REFERENCE_LENGTH = 6000;
 export const KINDS = ['Oficio', 'Correo', 'Hoja informativa', 'Informe', 'Otro'];
 const SUMMARY = 50;
 
@@ -86,7 +91,7 @@ function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, c
     kind: KINDS.includes(proposal.kind) ? proposal.kind : 'Oficio', number: proposal.number || '', issued: proposal.issued || '',
     subject: proposal.subject || '', entity: proposal.entity || '', recipient_name: proposal.recipient_name || '',
     recipient_role: proposal.recipient_role || '', comment: '', letter_type: proposal.letter_type || 'requerimiento',
-    reference: proposal.reference || '', requests_info: proposal.requests_info,
+    letter_type_other: proposal.letter_type_other || '', reference: proposal.reference || '', requests_info: proposal.requests_info,
     business_days: String(proposal.business_days || 5), notified: '', channel: CHANNELS[0],
   }));
   const [points, setPoints] = useState<OutgoingPoint[]>(() => proposal.points?.length ? proposal.points : []);
@@ -153,7 +158,9 @@ function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, c
         `${base}/letter-drafts/${draft.id}/accept`, json('POST', {
           kind: form.kind, number: form.number || null, issued: form.issued || null, entity: form.entity, subject: form.subject,
           recipient_name: form.recipient_name.trim() || null, recipient_role: form.recipient_role.trim() || null,
-          comment: form.comment, letter_type: form.letter_type, reference: form.reference.trim() || null,
+          comment: form.comment, letter_type: form.letter_type,
+          letter_type_other: form.letter_type === 'otro' ? form.letter_type_other.trim() || null : null,
+          reference: form.reference.trim() || null,
           related: links, extension: extending ? grant.payload : null,
           requests_info: form.requests_info, business_days: Number(form.business_days) || 5, notified: form.notified || null,
           channel: form.notified ? form.channel : '',
@@ -198,9 +205,12 @@ function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, c
       <div className="form-grid">
         <Field label="Tipo de oficio"><select value={form.letter_type} onChange={(event) => set({ letter_type: event.target.value as LetterType })}>
           {Object.entries(LETTER_TYPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field>
+        {form.letter_type === 'otro' && <Field label="¿Qué tipo de oficio es?"><input required maxLength={120} value={form.letter_type_other}
+          placeholder="Ej. Remisión de informe, Citación a reunión" onChange={(event) => set({ letter_type_other: event.target.value })} /></Field>}
       </div>
-      <Field label="Referencia (tal como figura en el oficio)"><textarea rows={2} maxLength={250} value={form.reference}
-        onChange={(event) => set({ reference: event.target.value })} /></Field>
+      <Field label="Referencia (completa, tal como figura en el oficio; una línea por referencia o literal)">
+        <textarea rows={Math.min(12, Math.max(3, form.reference.split('\n').length + 1))} maxLength={REFERENCE_LENGTH} value={form.reference}
+          placeholder={'a) Oficio N.° 001-2026-CG/ADE\nb) Carta N.° 015-2026-GRL'} onChange={(event) => set({ reference: event.target.value })} /></Field>
 
       <h3 className="form-section">Documentos relacionados</h3>
       <p className="muted">Documentos que cita el oficio: elija la relación y el registro que corresponde. Así la ficha de cada uno

@@ -6,6 +6,8 @@ Versión **0.2.0** (10 de diciembre de 2026). Preparada para el piloto en la red
 
 ## En desarrollo: 0.3 (rama `mejoras-v0.2`)
 
+- **Referencia completa y nuevos tipos de oficio (14/12/2026):** la referencia se registra completa y tal como figura (hasta 6 000 caracteres, una línea por referencia o literal a), b), c)); tipos de oficio «Acreditación de la comisión» y «Otro» (con «¿Qué tipo de oficio es?» obligatorio); la IA clasifica por el propósito principal y, si duda, elige «Otro». Migración `0018`.
+- **Publicación en la nube (pruebas):** servidor GCP con dominio `sade-ade.lat` (`compose.cloud.yaml`, `deploy/Caddyfile.cloud`; certificados de Let's Encrypt; la IP fija redirige al dominio). Solo datos de demostración hasta autorización de la CGR.
 - **Ciclo de la auditoría:** código `ADE-año-n`, registro de personas con código CGR, comisión (supervisor, jefe, 1–4 integrantes) con historial por parte, etapas con entregables y ficha con línea de tiempo (migración `0005`).
 - **Códigos C1/C2:** asignación automática e inmutable por parte, archivos de cuarto nivel, anulación que libera el código y conversión de códigos históricos (migración `0006`).
 - **Supervisión:** resumen por parte y requerimientos sin respuesta, parciales y vencidos en la ficha. El supervisor tiene las mismas facultades que el jefe (registra, avanza etapas y gestiona la comisión); solo cuentan como respuesta los documentos recibidos de la entidad.

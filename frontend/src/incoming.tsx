@@ -154,7 +154,7 @@ function Review({ api, base, fetchFile, ai, letters, draft, setDraft, setBusy, c
         <Field label={form.kind === 'Correo' ? 'Remitente (nombre y cargo)' : 'Dependencia que remite'}><input maxLength={250} value={form.unit}
           placeholder="Ej. Dirección Regional de Transportes y Comunicaciones" onChange={(event) => set({ unit: event.target.value })} /></Field>
       </div>
-      <Field label="Referencia (tal como figura en el documento)"><textarea rows={2} maxLength={250} value={form.reference}
+      <Field label="Referencia (completa, tal como figura en el documento)"><textarea rows={3} maxLength={6000} value={form.reference}
         onChange={(event) => set({ reference: event.target.value })} /></Field>
 
       <h3 className="form-section">Recepción</h3>
