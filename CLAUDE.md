@@ -23,6 +23,9 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
 - Las pruebas automáticas **nunca** contra la base de trabajo: usan la base `sigeda_test`, API en el puerto 8001 y carpeta de
   archivos aparte (ver `docs/OPERACION_LOCAL.md`). La base de trabajo debe tener solo la auditoría de demostración.
 - Antes de borrar o reemplazar datos: respaldo (`pg_dump -Fc` + copia de la carpeta de archivos).
+- **Desde el 14/12/2026 el usuario prueba en el servidor** (`https://sade-ade.lat`): cada cambio aprobado se despliega allí
+  (`docs/DESPLIEGUE_GCP.md`). En otro equipo, empezar por `docs/TRASPASO_CLAUDE.md`. El repositorio es **público**:
+  nunca subir correos, claves, contraseñas ni identificadores de Drive.
 
 ## Seguridad y datos (obligatorio)
 
