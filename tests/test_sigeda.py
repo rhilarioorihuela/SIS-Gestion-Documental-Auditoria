@@ -1153,6 +1153,7 @@ def test_point_evaluation_with_external_ai(context):
     assert "apertura" in tool("buscar_texto", {**pedido, "consulta": "apertura"})["content"][0]["text"]
     assert tool("leer_documento", {**pedido, "codigo": "C9.9.9"})["isError"]
     proposed = tool("proponer_evaluacion", {**pedido, "punto": "1", "completitud": "parcial", "que_falta": "Falta el PIM 2025.",
+                                            "limitaciones": "La página 3 es ilegible.",
                                             "sustento": [{"codigo": annex_code, "paginas": "1"}], "razonamiento": "Solo trae el PIA."})
     assert not proposed["isError"]
     # El sustento solo admite códigos del inventario del pedido (aunque no estén vinculados al numeral)
@@ -1169,6 +1170,7 @@ def test_point_evaluation_with_external_ai(context):
     view = user.call("GET", f"{base}/correspondence/{letter_id}/evaluation")
     rows = {point["numeral"]: point for point in view["points"]}
     assert rows["1"]["proposals"][0]["coverage"] == "parcial" and rows["1"]["proposals"][0]["origin"] == "mcp"
+    assert rows["1"]["proposals"][0]["limitations"] == "La página 3 es ilegible."
     assert rows["2"]["assessment"]["coverage"] == "sin_evidencia"
     assert view["access"]["calls"] >= 6 and view["access"]["path"] == session["path"]
 

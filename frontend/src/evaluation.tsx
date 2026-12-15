@@ -17,39 +17,43 @@ const ORIGIN: Record<string, string> = { manual: 'auditor', ia_externa_revisada:
 type EvaluationPoint = Evaluation['points'][number];
 const RELATION_NAMES: Record<string, string> = { DIRECTA: 'directa', PARCIAL: 'parcial', COMPLEMENTARIA: 'complementaria', REFERENCIAL: 'referencial', NO_DETERMINADA: 'no determinada' };
 
-/** Indicación para ChatGPT de UN numeral: el oficio que se analiza, lo pedido, la información a considerar y los pasos. */
+/** Indicación para ChatGPT de UN numeral: oficio, lo pedido, documentos, copias en el chat, evaluación focalizada y el
+ *  resultado con los campos de la ventana «Revisar propuesta de la IA» (completitud, qué falta, limitaciones). */
 function pointPrompt(data: Evaluation, point: EvaluationPoint) {
   const pedido = data.root.paper_code || data.root.number || '';
   const root = data.letters.find((entry) => entry.root);
   const reiterations = data.letters.filter((entry) => !entry.root);
   const also = point.requested_in.filter((step) => step.item_id !== point.id);
-  const related = point.received.map((entry) => `- ${entry.file_code} · ${entry.name} (relación ${entry.relation_type ? RELATION_NAMES[entry.relation_type] || entry.relation_type : 'sin tipo'}${entry.state === 'propuesta' ? ', sin confirmar' : ', confirmada'})`);
-  return `Conéctate a SADE con el conector «SADE evaluación» y evalúa SOLO el numeral ${point.numeral} del pedido ${pedido}. Haz una revisión exhaustiva.
+  const related = point.received.map((entry) => `- ${entry.file_code} · ${entry.name} (${entry.relation_type ? RELATION_NAMES[entry.relation_type] || entry.relation_type : 'sin tipo'}${entry.state === 'propuesta' ? ', sin confirmar' : ''})`);
+  return `Evalúa SOLO el numeral ${point.numeral} del pedido ${pedido} con el conector «SADE evaluación». Objetivo: decidir si lo que envió la entidad atiende lo pedido y qué falta. No resumas los documentos: verifica lo pedido.
 
-OFICIO QUE SE ANALIZA
-- Oficio original: ${data.root.number || 'sin número'} (código ${pedido})${root?.issued ? `, del ${displayDate(root.issued)}` : ''}.
-- Asunto: ${data.root.subject}
-${reiterations.length ? `- Reiterativos: ${reiterations.map((entry) => `${entry.number || ''} (${entry.paper_code})`).join('; ')}.` : '- Sin reiterativos.'}
-- Plazo que rige para este numeral: ${point.due ? displayDate(point.due) : 'sin plazo registrado'}${point.due_letter ? ` (${point.due_letter})` : ''}.
+OFICIO: ${data.root.number || 'sin número'} (${pedido})${root?.issued ? `, del ${displayDate(root.issued)}` : ''}. Asunto: ${data.root.subject}.${reiterations.length ? ` Reiterativos: ${reiterations.map((entry) => `${entry.number || ''} (${entry.paper_code})`).join('; ')}.` : ''} Plazo: ${point.due ? displayDate(point.due) : 'sin plazo registrado'}.
 
-LO QUE PIDIÓ LA COMISIÓN (numeral ${point.numeral})
+LO PEDIDO (numeral ${point.numeral}):
 «${point.text}»
 ${also.length ? `Precisiones de los reiterativos:\n${also.map((step) => `- ${step.paper_code} punto ${step.numeral}${step.text ? `: «${step.text}»` : ' (repite el pedido)'}`).join('\n')}\n` : ''}
-INFORMACIÓN QUE DEBES CONSIDERAR
-A) Relacionada en SADE con este numeral (revisión OBLIGATORIA de todos, uno por uno):
-${related.length ? related.join('\n') : '- Aún no hay archivos relacionados con este numeral.'}
-B) Archivos del pedido sin relacionar a ningún numeral (revisión OBLIGATORIA después de los del grupo A): te los entrega indice_punto, grupo SIN_RELACIONAR.
-C) Archivos relacionados con otros numerales (grupo RELACIONADO_A_OTRO_PUNTO): revísalos si, por su nombre, su descripción o una búsqueda de palabras clave, pueden atender también este numeral.
+DOCUMENTOS
+A) Relacionados en SADE con este numeral (revisar todos):
+${related.length ? related.join('\n') : '- Ninguno aún.'}
+B y C) Los demás archivos del pedido (sin relacionar o de otros numerales): los lista indice_punto.
 
-PASOS
-1) Usa indice_punto con pedido = ${pedido} y punto = ${point.numeral}. Es el índice documental de SADE (Excel índice, hoja PUNTOS) para este numeral: el pedido, las respuestas y los archivos por grupo. Recórrelo completo: mientras archivos.siguiente no sea null, vuelve a llamar con ese «desde».
-2) Desglosa lo pedido en elementos verificables (cada dato, documento, periodo, unidad o formato que se solicita).
-3) Revisa uno por uno los archivos del grupo A desde su original, aunque SADE no tenga su texto: leer_paginas para PDF (modo imagen en páginas escaneadas), Word y texto; leer_excel para Excel (hojas, rangos y buscar); obtener_documento para el original completo u otros formatos. Si una copia del archivo ya está en este chat (adjunta o guardada; su nombre empieza con el código SADE), léela desde ahí y no la pidas a SADE. Sigue cada «siguiente» hasta el final del archivo o explica por qué no hace falta. Un «Sin coincidencias» solo es definitivo si busqueda_completa es true.
-4) Luego revisa del mismo modo todos los archivos del grupo B, y los del grupo C que puedan atender el numeral.
-5) Concluye la completitud del numeral: completa, parcial, sin evidencia o no evaluable. Para cada elemento del paso 2 indica si está atendido, con su sustento (código del archivo y página, o hoja y rango de celdas; por ejemplo «C2.1.2.43, POI 2024!A4:E14»), y di con precisión qué falta.
-6) Distingue: archivos que abriste, contenido que revisaste efectivamente (páginas o rangos), archivos pendientes de verificación (recibidos pero que no pudiste abrir o leer) y archivos de los grupos B o C que no revisaste, con el motivo.
-7) Si encuentras en el grupo B o C un archivo que atiende este numeral, indícalo para que el equipo lo relacione en SADE.
-8) No uses proponer_evaluacion hasta que yo te lo confirme expresamente; después registra la conclusión con punto = ${point.numeral} y los códigos tal como figuran en indice_punto.`;
+FASE 1 · COPIAS EN ESTE CHAT (solo si aún no están adjuntas)
+1) Si los documentos del grupo A no están adjuntos en este chat, usa guardar_copias con pedido = ${pedido} y punto = ${point.numeral}, y DETENTE hasta que te escriba «listo» (yo pulsaré «Guardar seleccionados en Biblioteca» y los adjuntaré con «+» → Biblioteca). Si te escribo «sin copias», sigue leyendo los originales en SADE.
+
+FASE 2 · EVALUACIÓN (sé eficiente)
+2) Desglosa lo pedido en 3 a 8 elementos verificables (documento, periodo o años, versión o modificación, acto de aprobación, formato, unidad).
+3) Grupo A: usa las copias adjuntas en este chat (su nombre empieza con el código SADE) y no las pidas de nuevo a SADE. De cada archivo identifica qué es: título, periodo, versión y el documento que lo aprueba. Basta con la portada, el índice y las páginas que respondan a cada elemento; no leas el documento completo salvo que un elemento lo exija. Si un archivo no está adjunto, usa leer_paginas solo en esas páginas (modo imagen si es escaneado).
+4) Grupos B y C: llama a indice_punto (pedido = ${pedido}, punto = ${point.numeral}) y revisa la lista por nombre y descripción, siguiendo «siguiente» si lo hay. Abre solo los archivos que puedan aportar un elemento que aún falte.
+5) Concluye cuando todos los elementos estén verificados o cuando lo revisado baste para decidir.
+
+RESULTADO (con esta forma; es lo que se registra en SADE)
+- Completitud: completa, parcial, sin evidencia o no evaluable.
+- Elementos: tabla «Elemento | Atendido (sí, parcial, no) | Sustento (código y página)».
+- ¿Qué falta?: con precisión (años, versiones, actos de aprobación, formatos); vacío si está completa.
+- Limitaciones u observaciones (opcional): archivos ilegibles o pendientes de verificación, documentos fuera del periodo pedido, relaciones que conviene corregir en SADE, archivos de los grupos B o C que atienden el numeral.
+- Revisado: en una línea, los archivos abiertos y las páginas consultadas.
+
+6) No uses proponer_evaluacion hasta que yo lo confirme; después regístralo con punto = ${point.numeral}, completitud, que_falta, limitaciones, sustento (códigos tal como figuran en SADE) y un razonamiento breve.`;
 }
 // Ubicación citada: «3-4» es página; «POI 2024!A4:E14» es hoja y rango y se muestra tal cual.
 const place = (value: string) => ` (${/^\d/.test(value) ? 'pág. ' : ''}${value})`;
@@ -148,6 +152,7 @@ function EvaluationView({ api, base, download, audit, detail, data, refresh }: P
           <td>{point.proposals.length ? point.proposals.map((proposal) => <div key={proposal.id} className="ai-proposal">
             <span><CoverageBadge value={proposal.coverage} /> <span className="muted">{proposal.origin === 'mcp' ? 'ChatGPT (conexión)' : 'Paquete'} · {displayDate(proposal.created)}</span></span>
             {proposal.missing && <span><strong>Falta:</strong> {proposal.missing}</span>}
+            {proposal.limitations && <span><strong>Limitaciones:</strong> {proposal.limitations}</span>}
             {proposal.reasoning && <span className="muted">{proposal.reasoning}</span>}
             <Citations value={proposal.citations} />
             {editable && <span className="actions">
@@ -186,7 +191,7 @@ function EvaluateDialog({ api, base, target, close, done }: { api: PageContext['
   const { point, proposal } = target;
   const [coverage, setCoverage] = useState<Coverage>(proposal?.coverage || point.assessment?.coverage || 'parcial');
   const [missing, setMissing] = useState(proposal?.missing ?? point.assessment?.missing ?? '');
-  const [limitations, setLimitations] = useState(point.assessment?.limitations || '');
+  const [limitations, setLimitations] = useState(proposal ? proposal.limitations || '' : point.assessment?.limitations || '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const citations = (proposal?.citations || []).filter((entry) => entry.codigo);

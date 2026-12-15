@@ -1,5 +1,11 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: indicación por punto más rápida y limitaciones
+
+- `test_point_evaluation_with_external_ai`: la propuesta por MCP con `limitaciones` las guarda y la vista de evaluación las
+  devuelve. Base `sigeda_test` migrada a `0021`. `pytest tests`: **39 aprobadas**. `npm run build` correcto. Captura con
+  Playwright del texto del numeral 7 (fases 1 y 2 y resultado con los campos de la ventana): sin errores de página.
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: copias de los originales en ChatGPT
 
 - `test_mcp_delivers_originals_without_indexing`: `tools/list` trae `guardar_copias` con `_meta.ui.resourceUri`; `initialize` declara

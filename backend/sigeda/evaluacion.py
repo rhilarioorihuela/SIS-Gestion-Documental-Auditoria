@@ -298,6 +298,7 @@ punto evaluado), para pegarlo en SADE («Pegar resultado de la IA»):
 
 ```json
 [{"punto": "1", "completitud": "parcial", "que_falta": "Falta el PIM 2025 de la UE 001.",
+  "limitaciones": "El anexo C2.1.1.4 está escaneado y es ilegible en las páginas 8-9.",
   "sustento": [{"codigo": "C2.1.1.2", "paginas": "3-5", "cita": "Cuadro de ejecución 2025"}],
   "razonamiento": "El anexo C2.1.1.2 trae el PIA pero no el PIM."}]
 ```
@@ -395,7 +396,8 @@ def store_proposal(ctx, points, entry, origin, session_id=None, valid_codes=None
             return None, (f"Punto {numeral}: el sustento cita código(s) que no figuran en el inventario del pedido: "
                           f"{', '.join(unknown)}. Use los códigos de indice_pedido; la propuesta no se guardó.")
     proposal = ctx.add(m.AssessmentProposal, item_id=point["id"], session_id=session_id, origin=origin, coverage=coverage,
-                       missing=str(entry.get("que_falta") or "")[:6000], reasoning=str(entry.get("razonamiento") or "")[:6000],
+                       missing=str(entry.get("que_falta") or "")[:6000],
+                       limitations=str(entry.get("limitaciones") or "")[:6000], reasoning=str(entry.get("razonamiento") or "")[:6000],
                        citations=citations)
     return proposal, None
 

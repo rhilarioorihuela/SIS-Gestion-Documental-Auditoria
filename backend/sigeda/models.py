@@ -634,6 +634,7 @@ class AssessmentProposal(Scoped, Base):
     origin: Mapped[str] = mapped_column(String(20), default="mcp")
     coverage: Mapped[str] = mapped_column(String(30))
     missing: Mapped[str] = mapped_column(Text, default="")
+    limitations: Mapped[str] = mapped_column(Text, default="")
     reasoning: Mapped[str] = mapped_column(Text, default="")
     citations: Mapped[list] = mapped_column(JSONB, default=list)
     state: Mapped[str] = mapped_column(String(20), default="propuesta")

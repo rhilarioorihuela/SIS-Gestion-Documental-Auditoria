@@ -173,6 +173,8 @@ TOOLS = [
          "pedido": PEDIDO, "punto": {"type": "string", "description": "Numeral del punto del oficio original (de listar_puntos o indice_punto)"},
          "completitud": {"type": "string", "enum": ["completa", "parcial", "sin_evidencia", "no_evaluable"]},
          "que_falta": {"type": "string", "description": "Lo que falta, con precisión; vacío si está completo"},
+         "limitaciones": {"type": "string", "description": "Limitaciones u observaciones (opcional): archivos ilegibles o "
+                                                           "pendientes de verificación, vigencia, relaciones por corregir"},
          "sustento": {"type": "array", "items": {"type": "object", "additionalProperties": False,
                                                  "required": ["codigo"], "properties": {
              "codigo": {"type": "string", "description": "Código C de un archivo del inventario de indice_pedido o indice_punto"},

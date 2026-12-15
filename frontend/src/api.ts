@@ -298,7 +298,7 @@ export interface Pairing {
 export type Coverage = 'completa' | 'parcial' | 'sin_evidencia' | 'no_evaluable' | 'no_aplicable_propuesta';
 export interface EvaluationCitation { codigo?: string; paginas?: string; cita?: string; document_id?: string; chunk_id?: string | null }
 export interface PointAssessment { id: string; number: number; coverage: Coverage; missing: string; limitations: string; origin: string; created: string; citations: EvaluationCitation[] }
-export interface AssessmentProposal { id: string; item_id: string; origin: 'mcp' | 'paquete'; coverage: Coverage; missing: string; reasoning: string; citations: EvaluationCitation[]; created: string }
+export interface AssessmentProposal { id: string; item_id: string; origin: 'mcp' | 'paquete'; coverage: Coverage; missing: string; limitations: string; reasoning: string; citations: EvaluationCitation[]; created: string }
 /** Conexión de la auditoría con ChatGPT (MCP): una sola, con dirección fija; path y url solo para jefatura y supervisión. */
 export interface AIAccess {
   exists: boolean; tunnel_url: string | null; can_manage: boolean;
