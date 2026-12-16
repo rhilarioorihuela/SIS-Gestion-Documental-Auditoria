@@ -52,11 +52,13 @@ Cómo elegir:
 2. Puntos: elige los que piden información que sirve para responder, aunque usen otras palabras. Descarta los que solo \
 comparten el tema general.
 3. Documentos que atienden esos puntos: elige los que aportan a la pregunta, no todos los del punto. Entre versiones de un \
-mismo documento, prefiere la vigente o la del periodo que interesa y agrega las anteriores solo si el cambio importa.
+mismo documento, prefiere la vigente o la del periodo que interesa y agrega las anteriores solo si el cambio importa. Si la pregunta mide avance o \
+cumplimiento, incluye tanto el documento que programa las metas como el que reporta su ejecución.
 4. Revisa también los demás documentos, incluidos los que no atienden ningún punto o atienden otro: su descripción puede \
 mostrar que sirven.
 5. Prioridad: «imprescindible» si sin él no se puede sustentar un aspecto; «complementario» si confirma, contrasta o da contexto.
-6. Lista los documentos en el orden en que conviene leerlos. Lo habitual son entre 5 y 25; no completes por completar.
+6. Lista los documentos en el orden en que conviene leerlos. Lo habitual son entre 5 y 25; no completes por completar ni incluyas uno que hayas \
+descartado.
 7. Un documento que dice «FALTA DESCRIPCIÓN» solo se conoce por su nombre: inclúyelo únicamente si el nombre indica con \
 claridad que sirve, y dilo en el motivo.
 8. En «vacios» anota cada aspecto de la pregunta que ningún documento del índice parece sustentar y qué convendría pedir a la \
@@ -231,8 +233,15 @@ def analyze(ctx, question, index, model):
     if question.hints:
         content += f"\n\n<indicaciones_del_auditor>\n{question.hints}\n</indicaciones_del_auditor>"
     meter = Meter(ctx.audit_id, ctx.user_id, "pregunta_auditoria", None, f"P{question.number} · {one_line(question.text)}")
-    data, usage = ask([{"type": "text", "text": content}], system, SCHEMA, model, meter, max_tokens=MAX_OUTPUT)
-    return resolve(index, data), usage
+    spent = 0
+    for _ in range(2):
+        data, usage = ask([{"type": "text", "text": content}], system, SCHEMA, model, meter, max_tokens=MAX_OUTPUT)
+        spent += usage.get("cost_usd") or 0
+        result = resolve(index, data)
+        if result["documents"] or result["gaps"]:
+            return result, {**usage, "cost_usd": round(spent, 6)}
+        # Sin documentos y sin decir qué falta no es una respuesta válida (ocurrió una vez con Opus): se repite
+    raise AnalysisError("La IA devolvió una respuesta vacía dos veces. Intente nuevamente en unos minutos.")
 
 
 # --- Vistas -----------------------------------------------------------------------------------------------------

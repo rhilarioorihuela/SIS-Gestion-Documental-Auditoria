@@ -378,3 +378,22 @@ def test_index_consideration():
     assert consideration("recibida", False, None, [], False) == "REVISAR: sin punto ni descripción"
     assert consideration("recibida", True, None, [], True).startswith("CONTEXTO")
     assert consideration(None, False, None, [], True).startswith("SEGÚN LA PREGUNTA")
+
+
+def test_question_empty_answer_is_retried(monkeypatch):
+    from types import SimpleNamespace
+
+    from sigeda import preguntas
+
+    empty = {"interpretacion": "x", "puntos": [], "documentos": [], "vacios": [], "complejidad": {"nivel": "alta", "motivo": "x"}}
+    useful = {**empty, "vacios": [{"aspecto": "Designación", "que_pedir": "La resolución"}]}
+    answers = [empty, useful]
+    monkeypatch.setattr(preguntas, "ask", lambda *args, **kwargs: (answers.pop(0), {"cost_usd": 0.1}))
+    ctx = SimpleNamespace(audit_id="a", user_id="u")
+    question = SimpleNamespace(number=1, text="¿Se designó?", hints="")
+    index = SimpleNamespace(text="", points={}, documents={})
+    result, usage = preguntas.analyze(ctx, question, index, "modelo")
+    assert len(result["gaps"]) == 1 and usage["cost_usd"] == 0.2 and not answers
+    answers.extend([empty, empty])
+    with pytest.raises(preguntas.AnalysisError):
+        preguntas.analyze(ctx, question, index, "modelo")

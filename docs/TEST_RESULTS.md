@@ -1,5 +1,22 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: comparación de Sonnet y Opus con el índice real
+
+Tres preguntas redactadas por Claude (sencilla, intermedia y compleja) sobre el índice del servidor (44 puntos, 306 documentos, 79 mil tokens).
+Referencia: lo que Opus marcó como imprescindible; falta el criterio del auditor.
+
+| Pregunta | Sonnet | Opus | Imprescindibles de Opus que Sonnet omitió |
+|---|---|---|---|
+| Sencilla | 9 documentos | 10 y 9 (dos corridas) | Ninguno |
+| Intermedia | 19 | 22 | Ninguno |
+| Compleja, instrucciones iniciales | 17 | 23 | 1 de 11: el POI programado |
+| Compleja, instrucciones corregidas (3 corridas de Sonnet) | 16, 19 y 18 | (la misma) | Copia de un acta que sí eligió (3 de 3) y el seguimiento anual del POI (1 de 3) |
+
+- Sonnet calificó «alta» la compleja en las 4 corridas y «alta» la intermedia: en ambas la pantalla recomienda revisar con Opus.
+- Opus respondió una vez sin documentos ni vacíos; SADE ahora repite la consulta y, si vuelve a ocurrir, muestra un error sin tocar la lista.
+- Costo real: primera consulta US$ 0.21 (Sonnet) y 0.42 (Opus); siguientes, 0.03–0.04 y 0.05–0.10. Total de la prueba: alrededor de US$ 1.32.
+- `pytest tests`: **44 aprobadas**. `npm run build` correcto.
+
 ## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: Sonnet por defecto y revisión con Opus
 
 - `pytest tests`: **43 aprobadas** (`test_audit_questions` ampliada). `npm run build` correcto.
