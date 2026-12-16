@@ -85,7 +85,7 @@ Contexto para Claude Code. Se carga automáticamente al abrir el proyecto en cua
     herramienta), no Claude.ai. El usuario autorizó que lea documentos de la entidad y su texto. Pruebas: MCP en el equipo del
     usuario expuesto con un túnel; la IA solo propone y el auditor confirma en SADE; cada consulta queda en la bitácora.
 - Pendiente / próximos pasos:
-  - «Preguntas de auditoría» construida (16/12/2026): Sonnet y Opus ya se compararon con el índice real (Sonnet alcanza salvo en las complejas, donde recomienda Opus; falta que el usuario confirme la decisión); falta probarla en ChatGPT (el usuario debe actualizar las
+  - «Preguntas de auditoría» construida (16/12/2026): Sonnet y Opus ya se compararon con el índice real (Sonnet alcanza salvo en las complejas, donde recomienda Opus; decisión confirmada por el usuario el 16/12/2026); falta probarla en ChatGPT (el usuario debe actualizar las
     herramientas del conector para ver `buscar_indice`), y decidir si se guarda en SADE la respuesta de ChatGPT.
   - Fase 3 (estado por punto en la cadena y reiterativos), fase 4 (MCP de solo lectura para toda la auditoría). La fase 5 (importar el índice de Drive) se descartó el 16/12/2026: no se importará nada.
   - «Failed to fetch» al subir dos PDF desde `D:\ver\RRHH\…` (no llegaron al servidor): se agregó reintento; confirmar si se repite.
