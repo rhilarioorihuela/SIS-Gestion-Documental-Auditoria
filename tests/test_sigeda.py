@@ -1653,7 +1653,7 @@ def test_audit_questions(context, monkeypatch):
         code = demo_evaluacion.create(db, template, name=f"Demostración MCP preguntas {uuid4().hex[:6]}")
     demo = f"/audits/{next(entry for entry in admin.call('GET', '/audits') if entry['code'] == code)['id']}"
     question = admin.call("POST", f"{demo}/questions", 201, json={"text": "¿El POI 2024 se alinea con los objetivos del PEI?"})
-    assert question["code"] == "P1" and question["analysis"] is None and question["index"]["estimate"]["first_usd"] > question["index"]["estimate"]["next_usd"]
+    assert question["code"] == "P1" and question["analysis"] is None and question["index"]["estimate"]["advanced"]["first_usd"] > question["index"]["estimate"]["standard"]["first_usd"]
     assert admin.call("POST", f"{demo}/questions", 201, json={"text": "Segunda pregunta de prueba"})["code"] == "P2"
 
     seen = {}
@@ -1665,8 +1665,9 @@ def test_audit_questions(context, monkeypatch):
         codes = [line[1:line.index("]")] for line in text.split("<documentos>")[1].splitlines() if line.startswith("[")]
         return ({"interpretacion": "Alineamiento del POI con el PEI.", "puntos": [{"id_punto": points[0], "motivo": "Pide el POI."},
                                                                                   {"id_punto": "C9.9.9#1", "motivo": "inventado"}],
-                 "documentos": [{"codigo": value, "prioridad": "imprescindible", "motivo": "Sustenta."} for value in [*codes, codes[0], "C9.9.9"]],
-                 "vacios": [{"aspecto": "Aprobación", "que_pedir": "La resolución."}]},
+                 "documentos": [{"codigo": value, "prioridad": "imprescindible", "motivo": "Sustenta."} for value in [*(codes[1:] if model == preguntas.MODELS["advanced"] else codes[:-1]), codes[1], "C9.9.9"]],
+                 "vacios": [{"aspecto": "Aprobación", "que_pedir": "La resolución."}],
+                 "complejidad": {"nivel": "alta", "motivo": "Cruza dos planes."}},
                 {"model": model, "cost_usd": 0.25, "input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 0})
 
     monkeypatch.setattr(preguntas, "ask", fake)
@@ -1676,7 +1677,7 @@ def test_audit_questions(context, monkeypatch):
     path = f"/api/v1{demo}/questions/{question['id']}"
     result = api.post(f"{path}/analyze", json={}).json()
     analysis = result["analysis"]
-    assert seen["cached"] == {"type": "ephemeral"} and seen["model"] == preguntas.ADVANCED_MODEL and "POI 2024" in seen["question"]
+    assert seen["cached"] == {"type": "ephemeral"} and seen["model"] == preguntas.MODELS["standard"] == "claude-sonnet-5-5" and "POI 2024" in seen["question"]
     assert "SHA" not in seen["text"] and seen["action"] == "pregunta_auditoria"
     # Los códigos inventados o repetidos se descartan; lo que no tiene descripción llega sin marcar
     assert len(analysis["points"]) == 1 and len({entry["code"] for entry in analysis["documents"]}) == len(analysis["documents"])
@@ -1684,7 +1685,25 @@ def test_audit_questions(context, monkeypatch):
     assert {entry["group"] for entry in analysis["documents"]} <= {"B", "C"} and analysis["gaps"][0]["ask"] == "La resolución."
     assert result["usage"]["total_usd"] == 0.25 and not result["stale"]
     again = api.post(f"{path}/analyze", json={}).json()
-    assert again["usage"]["total_usd"] == 0.5 and again["usage"]["runs"] == 2 and again["index"]["estimate"]["warm"]
+    assert again["usage"]["total_usd"] == 0.5 and again["usage"]["runs"] == 2
+    assert again["index"]["estimate"]["standard"]["warm"] and not again["index"]["estimate"]["advanced"]["warm"]  # memoria por modelo
+    # La revisión de Opus no toca la lista: señala lo que agrega y lo que no eligió
+    assert again["suggest_advanced"] and again["can_review"]
+    second = api.post(f"{path}/analyze", json={"review": True}).json()
+    before = [entry["code"] for entry in again["analysis"]["documents"]]
+    assert seen["model"] == "claude-opus-5-5" and second["reviewed"] and not second["suggest_advanced"] and second["model"] == "Sonnet 5.5"
+    assert second["usage"]["total_usd"] == 0.75 and second["index"]["estimate"]["advanced"]["warm"]
+    opinions = {entry["code"]: entry["opinion"] for entry in second["analysis"]["documents"]}
+    assert opinions[before[0]] == "no_elegido" and [value for value in opinions if value not in before] == [
+        value for value, opinion in opinions.items() if opinion == "agrega"] and "agrega" in opinions.values()
+    assert {entry["code"] for entry in second["analysis"]["documents"] if entry["selected"]} == {
+        entry["code"] for entry in again["analysis"]["documents"] if entry["selected"]}
+    edited = admin.call("PUT", f"{demo}/questions/{question['id']}", json={"text": "¿El POI 2024 se aprobó a tiempo?"})
+    assert edited["text_changed"] and not edited["can_review"]
+    assert api.post(f"{path}/analyze", json={"review": True}).status_code == 409
+    direct = api.post(f"{path}/analyze", json={"advanced": True}).json()
+    assert direct["model"] == "Opus 5.5" and not direct["can_review"] and not direct["reviewed"]
+    analysis = api.post(f"{path}/analyze", json={}).json()["analysis"]
 
     chosen = analysis["documents"][:2]
     selected = admin.call("PUT", f"{demo}/questions/{question['id']}/selection", json={

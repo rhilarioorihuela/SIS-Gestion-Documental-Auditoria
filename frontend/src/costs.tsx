@@ -83,7 +83,7 @@ export function CostsPage({ api, download }: { api: Client; download: Downloader
         <GroupCard title="Por acción" subtitle="Qué funciones del sistema consultan a Claude" first="Acción" groups={data.by_action} />
         <GroupCard title="Por auditoría" subtitle="Gasto de cada auditoría" first="Auditoría" groups={data.by_audit} />
         <GroupCard title="Por usuario" subtitle="Quién hizo la consulta" first="Usuario" groups={data.by_user} />
-        <GroupCard title="Por modelo" subtitle="Haiku (lectura normal) u Opus (relectura avanzada)" first="Modelo" groups={data.by_model} />
+        <GroupCard title="Por modelo" subtitle="Haiku (lectura), Sonnet (preguntas) y Opus (casos complejos)" first="Modelo" groups={data.by_model} />
         <section className="card"><header className="card-header"><div><h2>Tarifa usada</h2><p>US$ por millón de tokens</p></div></header>
           <Table headings={['Modelo', 'Entrada', 'Salida']} rows={data.prices.map((price) => [price.model, money(price.input), money(price.output)])} /></section>
       </div>

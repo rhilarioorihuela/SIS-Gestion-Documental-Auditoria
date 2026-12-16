@@ -322,24 +322,28 @@ export interface CorrectionRequest {
 }
 
 // --- Preguntas de auditoría ---
+export interface QuestionCost { label: string; warm: boolean; first_usd: number; next_usd: number; cost_usd: number }
 export interface QuestionIndex {
   version: string; points: number; documents: number; without_description: number; ai: boolean;
-  estimate: { tokens: number; warm: boolean; first_usd: number; next_usd: number; cost_usd: number };
+  estimate: { tokens: number; standard: QuestionCost; advanced: QuestionCost };
 }
 export interface QuestionBrief {
   id: string; code: string; text: string; created: string; author: string | null; analyzed: string | null; selected: number; points: number;
-  cost_usd: number | null;
+  cost_usd: number | null; model: string | null; reviewed: boolean; suggest_advanced: boolean;
 }
 export interface QuestionDocument {
+  opinion?: 'ambos' | 'agrega' | 'no_elegido' | null;
   document_id: string; code: string; available: boolean; selected?: boolean; group?: 'B' | 'C' | 'M';
   priority?: 'imprescindible' | 'complementario'; reason?: string; name?: string; kind?: string | null; date?: string | null;
   period?: string | null; description?: string | null; attends?: { point: string; type: string; confirmed: boolean }[];
 }
 export interface AuditQuestion extends QuestionBrief {
-  hints: string; index: QuestionIndex; index_version: string | null; stale: boolean; new_documents?: string[]; prompt: string | null;
+  hints: string; index: QuestionIndex; index_version: string | null; stale: boolean; can_review: boolean; text_changed: boolean; new_documents?: string[]; prompt: string | null;
   usage: { cost_usd?: number; total_usd?: number; runs?: number; input_tokens?: number; output_tokens?: number; cache_read_tokens?: number };
   analysis: {
     interpretation: string; gaps: { aspect: string; ask: string }[]; documents: QuestionDocument[];
-    points: { id: string; reason: string; summary: string; text: string; office: string | null }[];
+    points: { id: string; reason: string; summary: string; text: string; office: string | null; added?: boolean }[];
+    complexity: { level: 'baja' | 'media' | 'alta'; reason: string } | null;
+    review: { interpretation: string; usage: { cost_usd?: number } } | null;
   } | null;
 }

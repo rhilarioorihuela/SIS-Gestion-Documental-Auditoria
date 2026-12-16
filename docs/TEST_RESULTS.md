@@ -1,5 +1,12 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: Sonnet por defecto y revisión con Opus
+
+- `pytest tests`: **43 aprobadas** (`test_audit_questions` ampliada). `npm run build` correcto.
+- Corrida real desde la pantalla con el expediente ficticio (5 documentos): dos preguntas en grupo con Sonnet 5.5, **US$ 0.013** cada una;
+  calificó «baja» la sencilla y «alta» la de causas. La revisión de esta con Opus 5.5 costó **US$ 0.048** y eligió los mismos 4 documentos
+  y 6 puntos. El expediente es muy pequeño para concluir que Sonnet basta: falta la comparación con el índice real.
+
 ## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: preguntas de auditoría
 
 - `pytest tests`: **43 aprobadas** (nueva: `test_audit_questions`, con Opus simulado y el MCP real). Base `sigeda_test` migrada a

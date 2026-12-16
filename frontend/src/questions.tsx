@@ -1,6 +1,6 @@
-import { ArrowLeft, Bot, ClipboardCopy, FileSpreadsheet, MessageCircleQuestion, PencilLine, Plus, RefreshCw, Search, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { AuditQuestion, QuestionBrief, QuestionDocument, QuestionIndex } from './api';
+import { ArrowLeft, Bot, ClipboardCopy, FileSpreadsheet, ListChecks, MessageCircleQuestion, PencilLine, Plus, RefreshCw, Search, Sparkles, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import type { AuditQuestion, QuestionBrief, QuestionCost, QuestionDocument, QuestionIndex } from './api';
 import { json } from './api';
 import type { PageContext } from './pages';
 import { DownloadButton } from './repository';
@@ -26,8 +26,8 @@ function QuestionFields({ question }: { question?: { text: string; hints: string
 function IndexSummary({ index, download, base }: { index: QuestionIndex } & Pick<PageContext, 'download' | 'base'>) {
   const { estimate } = index;
   return <section className="card question-index">
-    <p>Claude Opus lee el índice, no los archivos: <strong>{number.format(index.points)} puntos</strong> y <strong>{number.format(index.documents)} documentos</strong> (unos {number.format(estimate.tokens)} tokens, versión <span className="mono">{index.version}</span>).</p>
-    <p>Costo estimado: <strong>{usd(estimate.first_usd)}</strong> la primera pregunta y <strong>{usd(estimate.next_usd)}</strong> cada una que analice antes de 5 minutos, porque el índice queda en la memoria temporal de Claude.</p>
+    <p>Claude lee el índice, no los archivos: <strong>{number.format(index.points)} puntos</strong> y <strong>{number.format(index.documents)} documentos</strong> (unos {number.format(estimate.tokens)} tokens, versión <span className="mono">{index.version}</span>).</p>
+    <p>Costo estimado con {estimate.standard.label}: <strong>{usd(estimate.standard.first_usd)}</strong> la primera pregunta y <strong>{usd(estimate.standard.next_usd)}</strong> cada una que analice antes de 5 minutos, porque el índice queda en la memoria temporal de Claude. Con {estimate.advanced.label}: {usd(estimate.advanced.first_usd)} y {usd(estimate.advanced.next_usd)}.</p>
     {index.without_description > 0 && <p className="warning-text">{number.format(index.without_description)} documentos no tienen descripción y solo se conocen por su nombre. Complételos antes en «Anexos y puntos» → «Completar datos del índice».</p>}
     <DownloadButton download={download} path={`${base}/exports/indice`} filename={`indice_documental_${index.version}.xlsx`} label="Índice en Excel" icon={FileSpreadsheet} />
   </section>;
@@ -37,16 +37,57 @@ export function QuestionsPage(props: PageContext) {
   return props.detail ? <QuestionDetail {...props} /> : <QuestionList {...props} />;
 }
 
+const batchCost = (cost: QuestionCost, count: number) => cost.cost_usd + cost.next_usd * (count - 1);
+
+/** Analiza seguidas las preguntas pendientes: la primera guarda el índice en la memoria de Claude y las demás lo aprovechan. */
+function BatchModal({ api, base, pending, index, close }: Pick<PageContext, 'api' | 'base'> & { pending: QuestionBrief[]; index: QuestionIndex; close: () => void }) {
+  const [advanced, setAdvanced] = useState(false);
+  const [done, setDone] = useState(0);
+  const [spent, setSpent] = useState(0);
+  const [state, setState] = useState<'ready' | 'running' | 'stopping' | 'finished'>('ready');
+  const [error, setError] = useState('');
+  const stop = useRef(false);
+  const running = state === 'running' || state === 'stopping';
+  useEffect(() => { stop.current = false; return () => { stop.current = true; }; }, []);
+  async function run() {
+    setState('running'); setError('');
+    for (const [position, question] of pending.entries()) {
+      if (stop.current) break;
+      try {
+        const result = await api<AuditQuestion>(`${base}/questions/${question.id}/analyze`, json('POST', { advanced }));
+        setSpent((total) => total + (result.usage.cost_usd || 0)); setDone(position + 1);
+      } catch (reason) { setError(`${question.code}: ${(reason as Error).message} Las siguientes no se analizaron.`); break; }
+    }
+    setState('finished');
+  }
+  return <Modal title="Analizar las preguntas pendientes" close={() => { if (!running) close(); }}><div className="editor">
+    {state === 'ready' && <><p>Se analizarán {pending.length} preguntas, una tras otra: {pending.map((question) => question.code).join(', ')}.</p>
+      {(['standard', 'advanced'] as const).map((level) => <label key={level} className="question-choice"><input type="radio" name="level" checked={advanced === (level === 'advanced')} onChange={() => setAdvanced(level === 'advanced')} />
+        <span><strong>{index.estimate[level].label}</strong>{level === 'standard' && ' (recomendado)'} · costo estimado {usd(batchCost(index.estimate[level], pending.length))}</span></label>)}</>}
+    {state !== 'ready' && <><p aria-live="polite">Analizadas: <strong>{done} de {pending.length}</strong>. Costo real: <strong>{usd(spent)}</strong>.</p>
+      <progress max={pending.length} value={done} />{running && <p className="muted">{state === 'stopping' ? 'Se detendrá al terminar la pregunta en curso.' : 'No cierre esta página. Cada pregunta puede tardar uno o dos minutos.'}</p>}</>}
+    {error && <Message value={error} />}
+    <div className="form-actions">{state === 'ready' && <><button className="button secondary" onClick={close}>Cancelar</button><button className="button primary" onClick={run}>Analizar {pending.length}</button></>}
+      {running && <button className="button secondary" disabled={state === 'stopping'} onClick={() => { stop.current = true; setState('stopping'); }}>Detener</button>}
+      {state === 'finished' && <button className="button primary" onClick={close}>Ver resultados</button>}</div>
+  </div></Modal>;
+}
+
 function QuestionList({ api, base, download, audit }: PageContext) {
   const [creating, setCreating] = useState(false);
+  const [batch, setBatch] = useState<QuestionBrief[]>();
   return <>
     <Heading title="Preguntas de auditoría" subtitle="Escriba la pregunta: Claude elige en el índice qué puntos y documentos sirven, usted ajusta la lista y ChatGPT lee solo esos documentos."
       actions={canWrite(audit) && <button className="button primary" onClick={() => setCreating(true)}><Plus size={16} />Nueva pregunta</button>} />
-    <Remote<{ items: QuestionBrief[]; index: QuestionIndex }> api={api} path={`${base}/questions`}>{(data) => <>
+    <Remote<{ items: QuestionBrief[]; index: QuestionIndex }> api={api} path={`${base}/questions`}>{(data, refresh) => <>
       <IndexSummary index={data.index} download={download} base={base} />
+      {canWrite(audit) && data.index.ai && data.items.filter((item) => !item.analyzed).length > 1 && <div className="question-run">
+        <button className="button secondary" onClick={() => setBatch(data.items.filter((item) => !item.analyzed).reverse())}><ListChecks size={16} />Analizar las {data.items.filter((item) => !item.analyzed).length} pendientes</button>
+        <span className="muted">Analizarlas seguidas cuesta menos que una por una en distintos momentos.</span></div>}
+      {batch && <BatchModal api={api} base={base} pending={batch} index={data.index} close={() => { setBatch(undefined); refresh(); }} />}
       <section className="card"><Table headings={['N.°', 'Pregunta', 'Estado', 'Costo real', 'Registrada']} pageSize={15} empty="Aún no hay preguntas registradas."
         rows={data.items.map((item) => [<span className="mono">{item.code}</span>, <a className="table-title" href={`#/preguntas/${item.id}`}>{item.text}</a>,
-          item.analyzed ? <span className="badge badge-green"><span />{item.selected} documento(s) por leer</span> : <span className="badge badge-slate"><span />Sin analizar</span>,
+          item.analyzed ? <><span className="badge badge-green"><span />{item.selected} documento(s) por leer</span>{item.suggest_advanced && <span className="badge badge-amber"><span />Conviene revisar con Opus</span>}<span className="muted block">{item.model}{item.reviewed ? ' · revisada con Opus' : ''}</span></> : <span className="badge badge-slate"><span />Sin analizar</span>,
           usd(item.cost_usd), <>{displayDate(item.created)}<span className="muted block">{item.author}</span></>])} /></section>
       {creating && <Modal title="Nueva pregunta de auditoría" close={() => setCreating(false)}>
         <Form label="Guardar pregunta" close={() => setCreating(false)} onSave={async (form) => {
@@ -67,6 +108,8 @@ function DocumentRow({ entry, busy, editable, toggle }: { entry: QuestionDocumen
     <input type="checkbox" checked={Boolean(entry.selected) && entry.available} disabled={busy || !editable || !entry.available} onChange={toggle} />
     <span><strong><span className="mono">{entry.code}</span> {entry.name || '(archivo retirado)'}</strong>
       {entry.priority === 'imprescindible' && <span className="badge badge-teal"><span />Imprescindible</span>}
+      {entry.opinion === 'agrega' && <span className="badge badge-blue"><span />Lo agrega Opus</span>}
+      {entry.opinion === 'no_elegido' && <span className="badge badge-slate"><span />Opus no lo eligió</span>}
       {entry.available && !entry.description && <span className="badge badge-amber"><span />Sin descripción</span>}
       {entry.reason && <span className="block">{entry.reason}</span>}
       <span className="muted block">{[entry.kind, displayDateOrNull(entry.date), entry.period && `periodo ${entry.period}`,
@@ -78,18 +121,18 @@ const displayDateOrNull = (date?: string | null) => date ? displayDate(date) : n
 
 function QuestionView({ api, base, download, audit, initial }: PageContext & { initial: AuditQuestion }) {
   const [data, setData] = useState(initial);
-  const [busy, setBusy] = useState<'' | 'analyze' | 'select'>('');
+  const [busy, setBusy] = useState<'' | 'analyze' | 'review' | 'select'>('');
   const [error, setError] = useState('');
-  const [dialog, setDialog] = useState<'' | 'edit' | 'add' | 'again' | 'remove'>('');
+  const [dialog, setDialog] = useState<'' | 'edit' | 'add' | 'again' | 'review' | 'remove'>('');
   const [copied, setCopied] = useState(false);
   const editable = canWrite(audit);
   const { analysis, index } = data;
   const path = `${base}/questions/${data.id}`;
   const selected = analysis?.documents.filter((entry) => entry.selected && entry.available) || [];
 
-  async function analyze() {
-    setDialog(''); setBusy('analyze'); setError(''); setCopied(false);
-    try { setData(await api<AuditQuestion>(`${path}/analyze`, json('POST', {}))); }
+  async function analyze(advanced: boolean, review = false) {
+    setDialog(''); setBusy(review ? 'review' : 'analyze'); setError(''); setCopied(false);
+    try { setData(await api<AuditQuestion>(`${path}/analyze`, json('POST', { advanced, review }))); }
     catch (reason) { setError((reason as Error).message); }
     finally { setBusy(''); }
   }
@@ -101,6 +144,12 @@ function QuestionView({ api, base, download, audit, initial }: PageContext & { i
   }
   const toggle = (entry: QuestionDocument) => select(entry.selected ? selected.filter((other) => other.document_id !== entry.document_id).map((other) => other.document_id)
     : [...selected.map((other) => other.document_id), entry.document_id]);
+  const { standard, advanced } = index.estimate;
+  const analyzing = busy === 'analyze' || busy === 'review';
+  const added = analysis?.documents.filter((entry) => entry.opinion === 'agrega') || [];
+  const dropped = analysis?.documents.filter((entry) => entry.opinion === 'no_elegido') || [];
+  const addable = added.filter((entry) => !entry.selected && entry.available && entry.description);
+  const applyReview = () => select([...selected.filter((entry) => entry.opinion !== 'no_elegido'), ...addable].map((entry) => entry.document_id));
   async function copy() {
     try { await navigator.clipboard.writeText(data.prompt || ''); setCopied(true); }
     catch { setError('El navegador no permitió copiar. Seleccione el texto de la indicación y cópielo con Ctrl+C.'); }
@@ -119,19 +168,26 @@ function QuestionView({ api, base, download, audit, initial }: PageContext & { i
     {!index.ai && <Message kind="info" value="La lectura con IA no está configurada en el servidor." />}
 
     {editable && <div className="question-run">
-      <button className={`button ${analysis ? 'secondary' : 'primary'}`} disabled={Boolean(busy) || !index.ai || !index.documents} onClick={() => analysis ? setDialog('again') : analyze()}>
-        {analysis ? <RefreshCw size={16} /> : <Bot size={16} />}{busy === 'analyze' ? 'Analizando el índice…' : analysis ? 'Volver a analizar' : 'Analizar con Claude Opus'}</button>
-      <span className="muted" aria-live="polite">{busy === 'analyze' ? 'Puede tardar uno o dos minutos. No cierre esta página.' : `Costo estimado: ${usd(index.estimate.cost_usd)}${index.estimate.warm ? ' (el índice está en memoria)' : ''}`}</span>
+      {!analysis && <button className="button primary" disabled={Boolean(busy) || !index.ai || !index.documents} onClick={() => analyze(false)}><Bot size={16} />{`Analizar con ${standard.label} · ${usd(standard.cost_usd)}`}</button>}
+      {!analysis && <button className="button secondary" disabled={Boolean(busy) || !index.ai || !index.documents} onClick={() => analyze(true)}><Sparkles size={16} />{`Analizar con ${advanced.label} · ${usd(advanced.cost_usd)}`}</button>}
+      {data.can_review && <button className={`button ${data.suggest_advanced ? 'primary' : 'secondary'}`} disabled={Boolean(busy) || !index.ai} onClick={() => setDialog('review')}><Sparkles size={16} />{analysis?.review ? 'Repetir la revisión con Opus' : 'Revisar con Opus'}</button>}
+      {analysis && <button className="button secondary" disabled={Boolean(busy) || !index.ai} onClick={() => setDialog('again')}><RefreshCw size={16} />Volver a analizar</button>}
+      <span className="muted" aria-live="polite">{analyzing ? 'Analizando el índice. Puede tardar uno o dos minutos; no cierre esta página.' : !analysis ? 'Los costos son estimados. Use Opus directo solo en las preguntas principales.' : ''}</span>
     </div>}
 
     {analysis && <>
-      <section className="card question-cost"><p>Costo real del último análisis: <strong>{usd(data.usage.cost_usd)}</strong>
+      {data.text_changed && <Message kind="info" value="La pregunta se modificó después del análisis: la lista corresponde al texto anterior. Vuelva a analizarla." />}
+      {data.suggest_advanced && <div className="pending-extension"><strong>Conviene revisar esta pregunta con Opus</strong><span>{analysis.complexity?.reason}</span></div>}
+      {analysis.review && <section className="card question-section"><header className="question-head"><div><h2>Revisión de Opus</h2>
+        <p>{added.length || dropped.length ? `Agrega ${added.length} documento(s) y no eligió ${dropped.length} de la primera lista. Están señalados abajo; su selección cambia solo si usted lo decide.` : 'Eligió los mismos documentos que el primer análisis.'}</p></div>
+        {editable && (dropped.some((entry) => entry.selected) || addable.length > 0) && <button className="button secondary compact" disabled={Boolean(busy)} onClick={applyReview}><ListChecks size={15} />Aplicar los cambios de Opus</button>}</header></section>}
+      <section className="card question-cost"><p>Costo real del análisis con {data.model}: <strong>{usd(data.usage.cost_usd)}</strong>{analysis.review && <> · revisión con Opus: <strong>{usd(analysis.review.usage.cost_usd)}</strong></>}
         {(data.usage.runs || 0) > 1 && <> · total de esta pregunta: <strong>{usd(data.usage.total_usd)}</strong> en {data.usage.runs} análisis</>}</p>
         <p className="muted">{number.format(data.usage.input_tokens || 0)} tokens de entrada{data.usage.cache_read_tokens ? ` (${number.format(data.usage.cache_read_tokens)} desde la memoria temporal)` : ''} y {number.format(data.usage.output_tokens || 0)} de salida.</p></section>
 
       <section className="card question-section"><h2>Qué hay que sustentar</h2><p>{analysis.interpretation}</p>
         <h2>A. Puntos que se relacionan</h2>
-        {analysis.points.length ? <ul className="question-points">{analysis.points.map((point) => <li key={point.id}><strong><span className="mono">{point.id}</span> {point.summary}</strong>
+        {analysis.points.length ? <ul className="question-points">{analysis.points.map((point) => <li key={point.id}><strong><span className="mono">{point.id}</span> {point.summary}</strong>{point.added && <span className="badge badge-blue"><span />Lo agrega Opus</span>}
           <span className="block">{point.reason}</span>{point.text && <details><summary>Ver lo solicitado</summary><p>{point.text}</p></details>}</li>)}</ul>
           : <p className="muted">Ningún punto de los oficios trata esta pregunta.</p>}
         {analysis.gaps.length > 0 && <><h2>Lo que aún no tiene sustento</h2><ul className="question-points">{analysis.gaps.map((gap, position) => <li key={position}><strong>{gap.aspect}</strong>
@@ -161,8 +217,10 @@ function QuestionView({ api, base, download, audit, initial }: PageContext & { i
     {dialog === 'edit' && <Modal title={`Modificar la pregunta ${data.code}`} close={() => setDialog('')}><Form close={() => setDialog('')} onSave={async (form) => {
       setData(await api<AuditQuestion>(path, json('PUT', { text: value(form, 'text'), hints: value(form, 'hints') }))); setDialog(''); setCopied(false);
     }}><QuestionFields question={data} />{analysis && <p className="muted">La lista de documentos no cambia hasta que vuelva a analizar.</p>}</Form></Modal>}
-    {dialog === 'again' && <Modal title="Volver a analizar" close={() => setDialog('')}><div className="editor"><p>La nueva propuesta reemplaza la lista actual, incluidos los documentos que marcó o agregó. Costo estimado: <strong>{usd(index.estimate.cost_usd)}</strong>.</p>
-      <div className="form-actions"><button className="button secondary" onClick={() => setDialog('')}>Cancelar</button><button className="button primary" onClick={analyze}>Volver a analizar</button></div></div></Modal>}
+    {dialog === 'again' && <Modal title="Volver a analizar" close={() => setDialog('')}><div className="editor"><p>La nueva propuesta reemplaza la lista actual, incluidos los documentos que marcó o agregó. Los costos son estimados.</p>
+      <div className="form-actions"><button className="button secondary" onClick={() => setDialog('')}>Cancelar</button><button className="button secondary" onClick={() => analyze(true)}>{`Con ${advanced.label} · ${usd(advanced.cost_usd)}`}</button><button className="button primary" onClick={() => analyze(false)}>{`Con ${standard.label} · ${usd(standard.cost_usd)}`}</button></div></div></Modal>}
+    {dialog === 'review' && <Modal title="Revisar con Opus" close={() => setDialog('')}><div className="editor"><p>Opus analiza la pregunta por su cuenta y SADE le muestra qué documentos agrega y cuáles no eligió. Su lista no cambia hasta que usted lo decida.</p>
+      <div className="form-actions"><button className="button secondary" onClick={() => setDialog('')}>Cancelar</button><button className="button primary" onClick={() => analyze(true, true)}>{`Revisar · ${usd(advanced.cost_usd)} estimado`}</button></div></div></Modal>}
     {dialog === 'remove' && <Modal title={`Retirar la pregunta ${data.code}`} close={() => setDialog('')}><Form label="Retirar" close={() => setDialog('')} onSave={async () => {
       await api(path, { method: 'DELETE' }); location.hash = '#/preguntas';
     }}><p>Deja de aparecer en la lista y ChatGPT ya no podrá consultarla. Solo la retira quien la registró, la jefatura, la supervisión o la administración.</p></Form></Modal>}

@@ -58,7 +58,8 @@
 ## Preguntas de auditoría (0.3)
 
 - Código `P<n>`, correlativo por auditoría. Las registra, modifica y analiza toda la comisión; las retira su autor o quien corrige.
-- **Claude Opus elige, no responde**, y solo ve el índice compacto: nunca abre archivos. Se descarta todo código que no exista en el índice.
+- **Sonnet por defecto; Opus cuando la pregunta es compleja o si el auditor lo pide.** La revisión de Opus nunca cambia la lista por sí sola: «Aplicar los cambios de Opus» la decide el auditor. Si la pregunta se modificó, hay que volver a analizarla.
+- **Claude elige, no responde**, y solo ve el índice compacto: nunca abre archivos. Se descarta todo código que no exista en el índice.
 - Grupo B = el documento atiende un punto elegido; grupo C = los demás. Lo que no tiene descripción llega **sin marcar**: decide el auditor.
 - El auditor aprueba la lista; a ChatGPT va solo la indicación (pregunta, puntos, documentos aprobados con su motivo). Si falta sustento, busca por tema con `buscar_indice`.
 - La versión del índice es la huella del texto compacto: cambia solo si cambian puntos, documentos, descripciones o relaciones. Si cambió desde el análisis, la pantalla lo avisa.
