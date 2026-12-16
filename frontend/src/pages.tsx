@@ -9,4 +9,5 @@ export { JobsPage, RepositoryPage, SearchPage } from './repository';
 export { CorrespondencePage, MatrixPage, RequestsPage } from './correspondence';
 export { LetterSheetPage } from './letter';
 export { EvaluationPage } from './evaluation';
+export { ReiterativePage } from './reiterative';
 export { WorkPapersPage } from './workpapers';

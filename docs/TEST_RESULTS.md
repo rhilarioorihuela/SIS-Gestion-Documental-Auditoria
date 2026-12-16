@@ -1,5 +1,10 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: hacer reiterativo
+
+- `pytest tests`: **44 aprobadas**; la prueba de evaluación por punto cubre el bloqueo sin evaluación, el reiterativo total sin respuestas, el parcial y el punto completo que ya no se reitera. `npm run build` correcto.
+- Revisado en Edge con el expediente ficticio (8 puntos). No se probó todavía la redacción del Word en ChatGPT.
+
 ## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: comparación de Sonnet y Opus con el índice real
 
 Tres preguntas redactadas por Claude (sencilla, intermedia y compleja) sobre el índice del servidor (44 puntos, 306 documentos, 79 mil tokens).

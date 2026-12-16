@@ -1,4 +1,4 @@
-import { ArrowLeft, CalendarClock, CheckCircle2, ClipboardCheck, Eye, FileUp, FolderTree, Link2, ListPlus, MessageSquareWarning, PencilLine } from 'lucide-react';
+import { ArrowLeft, CalendarClock, CheckCircle2, ClipboardCheck, Eye, FileUp, FolderTree, Link2, ListPlus, MailWarning, MessageSquareWarning, PencilLine } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { AnnexDialog } from './annexes';
 import { ChainSection, PairingDialog } from './chain';
@@ -60,6 +60,8 @@ function Sheet(props: PageContext & { sheet: LetterSheet; refresh: () => void; d
     <a className="back-link" href={`#/${direction}`}><ArrowLeft size={15} />Correspondencia {direction}</a>
     <Heading title={`${sheet.paper_code ? `${sheet.paper_code} · ` : ''}${letterTitle(sheet)}`} subtitle={sheet.subject} actions={<>
       {main && canPreview(main.name) && <button className="button secondary" onClick={() => view(main)}><Eye size={17} />Ver documento</button>}
+      {editable && emitted && (request?.items || []).length > 0 && <a className="button secondary" href={`#/reiterativo/${sheet.id}`}
+        title="Reiterar en un solo oficio lo que la entidad no completó"><MailWarning size={17} />Hacer reiterativo</a>}
       {corrector && <button className="button primary" onClick={() => setDialog({ kind: 'correct' })}><PencilLine size={17} />Corregir datos</button>}
       {editable && !corrector && <button className="button secondary" onClick={() => setDialog({ kind: 'ask' })}
         title="Las correcciones las hace el jefe de comisión, el supervisor o la administración"><MessageSquareWarning size={17} />Solicitar corrección</button>}

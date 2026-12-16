@@ -321,6 +321,15 @@ export interface CorrectionRequest {
   resolver: string; resolved: string | null; resolution: string; letter: LetterSummary;
 }
 
+/** Preparación del reiterativo: si se puede hacer, qué lo impide y los puntos que entrarían. */
+export interface Reiterative {
+  root: Evaluation['root']; ready: boolean; blocked: string | null; unevaluated: string[]; total: number; evaluated: number;
+  nothing_received: boolean; warnings: string[]; days: number;
+  points: { id: string; numeral: string; summary: string; text: string; coverage: Coverage | null; missing: string; limitations: string;
+    details: { paper_code: string | null; numeral: string; text: string }[]; received: { code: string | null; name: string; confirmed: boolean }[]; selected: boolean }[];
+  answers: { id: string; paper_code: string | null; kind: string; number: string | null; issued: string | null; unit: string | null; received: string | null }[];
+}
+
 // --- Preguntas de auditoría ---
 export interface QuestionCost { label: string; warm: boolean; first_usd: number; next_usd: number; cost_usd: number }
 export interface QuestionIndex {

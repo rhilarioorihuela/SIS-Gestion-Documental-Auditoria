@@ -1176,6 +1176,11 @@ def test_point_evaluation_with_external_ai(context):
         "points": [{"numeral": "1", "text": "Remitir el PIA y el PIM 2025."}, {"numeral": "2", "text": "Remitir el POI 2025."}]})
     letter_id = original["letter"]["id"]
     items = {item["numeral"]: item["id"] for item in user.call("GET", f"{base}/requests/{original['request_id']}")["items"]}
+    # Sin ninguna respuesta no hay qué evaluar: se reitera todo el oficio
+    silent = user.call("GET", f"{base}/correspondence/{letter_id}/reiterative")
+    assert silent["ready"] and silent["nothing_received"] and all(point["selected"] for point in silent["points"])
+    whole = user.call("POST", f"{base}/correspondence/{letter_id}/reiterative", json={"points": [{"id": value} for value in items.values()]})
+    assert "Se reitera TODO el oficio" in whole["prompt"] and "3 días hábiles" in whole["prompt"]
     draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
         "file": ("respuesta.pdf", synthetic_pdf(f"respuesta {uuid4().hex}"), "application/pdf")})
     annex = user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201, files={
@@ -1186,6 +1191,11 @@ def test_point_evaluation_with_external_ai(context):
         "related": [{"letter_id": letter_id, "kind": "responde"}], "attachments": [annex["document_id"]]})
     annex_code = next(entry["paper_code"] for entry in user.call("GET", f"{base}/correspondence/{answer['letter']['id']}/annexes")["files"]
                       if entry["document_id"] == annex["document_id"])
+
+    # Con respuestas y puntos sin evaluar, el reiterativo no se permite
+    waiting = user.call("GET", f"{base}/correspondence/{letter_id}/reiterative")
+    assert not waiting["ready"] and waiting["unevaluated"] == ["1", "2"] and waiting["evaluated"] == 0
+    user.call("POST", f"{base}/correspondence/{letter_id}/reiterative", 409, json={"points": [{"id": items["1"]}]})
 
     # Sin archivos confirmados no se registra «parcial»; «sin evidencia» sí
     user.call("POST", f"{base}/request-items/{items['1']}/evaluation", 422, json={"coverage": "parcial"})
@@ -1252,6 +1262,25 @@ def test_point_evaluation_with_external_ai(context):
         "citations": [{"codigo": annex_code, "paginas": "1"}]})
     assert accepted["origin"] == "ia_externa_revisada" and accepted["number"] == 1
     user.call("POST", f"{base}/request-items/{items['1']}/evaluation", 409, json={"coverage": "parcial", "proposal_id": proposal_id})
+
+    # Reiterativo: con los dos puntos evaluados e incompletos se prepara un solo oficio con ambos
+    path = f"{base}/correspondence/{letter_id}/reiterative"
+    ready = user.call("GET", path)
+    assert ready["ready"] and not ready["nothing_received"] and [point["numeral"] for point in ready["points"]] == ["1", "2"]
+    assert [entry["paper_code"] for entry in ready["answers"]] == [answer["letter"]["paper_code"]]
+    both = user.call("POST", path, json={"days": 4, "points": [
+        {"id": items["2"], "missing": "Todo"},
+        {"id": items["1"], "missing": "Falta el PIM 2025.", "office": "Subgerencia de Presupuesto", "extension": "Incluir el PIM 2026."}]})
+    text = both["prompt"]
+    assert both["points"] == 2 and text.index("NUMERAL 1") < text.index("NUMERAL 2") and "4 días hábiles" in text
+    assert "Subgerencia de Presupuesto" in text and "por sugerir" in text and "Incluir el PIM 2026." in text and annex_code in text
+    only = user.call("POST", path, json={"points": [{"id": items["1"], "missing": "Falta el PIM 2025."}]})["prompt"]
+    assert "NUMERAL 2" not in only and "AMPLIACIÓN" not in only
+    user.call("POST", path, 422, json={"points": [{"id": annex["document_id"]}]})
+    # Un punto completo ya no se puede reiterar
+    user.call("POST", f"{base}/request-items/{items['1']}/evaluation", 201, json={"coverage": "completa"})
+    assert [point["numeral"] for point in user.call("GET", path)["points"]] == ["2"]
+    user.call("POST", path, 422, json={"points": [{"id": items["1"]}]})
 
     # Pausada, la IA no entra; reanudada, entra con la misma dirección; con la clave cambiada, la anterior ya no sirve
     assert not user.call("POST", f"{base}/ai-access/pause", json={"paused": True})["active"]

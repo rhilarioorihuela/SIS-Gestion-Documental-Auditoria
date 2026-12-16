@@ -14,7 +14,7 @@ import { HolidaysPage } from './holidays';
 import { AuditSheetPage, ROLE_LABELS } from './lifecycle';
 import {
   AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
-  EvaluationPage, LetterSheetPage, RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
+  EvaluationPage, LetterSheetPage, ReiterativePage, RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
 } from './pages';
 import { QuestionsPage } from './questions';
 import { Field, Form, Heading, Message, Modal, PasswordInput, value } from './ui';
@@ -164,7 +164,7 @@ function App() {
   const visible = modules;
   const navigation = user?.is_admin ? visible.map((group) => group.group === 'Administración'
     ? { ...group, items: [...group.items, ...adminModules] } : group) : visible;
-  const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === current.page)?.label || 'Dashboard';
+  const label = navigation.flatMap((group) => group.items).find((entry) => entry.key === (['evaluacion', 'reiterativo'].includes(current.page) ? 'emitida' : current.page))?.label || 'Dashboard';
   const base = `/audits/${audit?.id}`;
   const pageProps = { api, base, download, fetchFile, detail: current.detail, audit };
   let content;
@@ -179,6 +179,7 @@ function App() {
   else {
     switch (current.page) {
       case 'evaluacion': content = <EvaluationPage {...pageProps} key={`${base}-eval-${current.detail}`} />; break;
+      case 'reiterativo': content = <ReiterativePage {...pageProps} key={`${base}-reit-${current.detail}`} />; break;
       case 'emitida': case 'recibida': content = current.detail
         ? <LetterSheetPage {...pageProps} key={`${base}-${current.detail}`} direction={current.page as 'emitida' | 'recibida'} />
         : <CorrespondencePage {...pageProps} key={`${base}-${current.page}`} direction={current.page as 'emitida' | 'recibida'} />; break;
@@ -199,7 +200,7 @@ function App() {
     <aside className={`sidebar ${menu ? 'is-open' : ''}`}>
       <a href="#/dashboard" className="brand-link" aria-label="Inicio de SADE"><Brand /></a>
       <nav aria-label="Módulos de SADE">{navigation.map(({ group, items }) => <div className="nav-group" key={group}>
-        <h2>{group}</h2>{items.map(({ key, icon: Icon, label }) => <a className={current.page === key ? 'nav-active' : ''}
+        <h2>{group}</h2>{items.map(({ key, icon: Icon, label }) => <a className={current.page === key || (key === 'emitida' && ['evaluacion', 'reiterativo'].includes(current.page)) ? 'nav-active' : ''}
           aria-current={current.page === key ? 'page' : undefined} key={key} href={`#/${key}`}><Icon size={18} strokeWidth={1.75} /><span>{label}</span></a>)}
       </div>)}</nav>
       <div className="sidebar-footer"><div className="avatar">{user?.name.split(' ').map((part) => part[0]).slice(0, 2).join('') || 'S'}</div>

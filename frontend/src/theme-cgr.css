@@ -471,3 +471,16 @@ ol.steps li { display: list-item; }
 .question-prompt { width: 100%; font-family: inherit; font-size: 13px; line-height: 1.5; resize: vertical; }
 .question-choice { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
 .question-choice input[type=radio] { flex: none; width: 16px; height: 16px; min-height: 0; padding: 0; margin: 3px 0 0; }
+.question-choice input[type=checkbox], .reiterative-title input { flex: none; width: 16px; height: 16px; min-height: 0; padding: 0; margin: 3px 0 0; }
+.reiterative-blocked { padding: 20px; display: grid; gap: 10px; border-top-color: #d99a00; }
+.reiterative-blocked h2 { font-size: 18px; font-weight: 700; margin: 0; }
+.reiterative-missing { display: flex; flex-wrap: wrap; gap: 6px; }
+.reiterative-office { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+.reiterative-office input { flex: 1 1 260px; width: auto; }
+.reiterative-point { border-top: 1px solid #dfe5ec; padding: 12px 0; }
+.reiterative-point.is-off { opacity: .65; }
+.reiterative-title { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; cursor: pointer; }
+.reiterative-title strong { flex: 1 1 240px; }
+.reiterative-body { margin-left: 26px; display: grid; gap: 8px; }
+.reiterative-data { display: grid; grid-template-columns: 180px 1fr; gap: 14px; }
+@media (max-width: 640px) { .reiterative-data { grid-template-columns: 1fr; } .reiterative-body { margin-left: 0; } }
