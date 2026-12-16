@@ -347,3 +347,31 @@ def test_ai_costs_prices_and_bcrp_rates():
                            {"name": "02.Set.26", "values": ["3.512"]}, {"name": "05.Ene.27", "values": ["99"]}]}
     assert parse_rates(payload) == [(date(2026, 12, 11), Decimal("3.471")), (date(2026, 9, 2), Decimal("3.512"))]
     assert parse_rates(None) == [] and parse_rates({"periods": [{"name": "x"}]}) == []
+
+
+def test_annex_own_data():
+    """Datos propios del anexo leídos por la IA: lo desconocido queda vacío y no borra lo registrado."""
+    from types import SimpleNamespace
+    from sigeda.anexos import UNKNOWN_KIND, apply_reading
+
+    empty = dict(kind=None, doc_number=None, doc_date=None, issuer=None, period=None, description=None)
+    plan = SimpleNamespace(origin="carga", **empty)
+    apply_reading(plan, {"tipo_documento": "Plan", "numero": "", "fecha": "2016-05-30", "emisor": "Gerencia", "periodo": "2016-2021",
+                         "descripcion": "Objetivos y metas"})
+    assert (plan.kind, plan.doc_number, plan.doc_date, plan.period) == ("Plan", None, date(2016, 5, 30), "2016-2021")
+    apply_reading(plan, {"tipo_documento": "", "fecha": "mayo de 2016", "periodo": "", "descripcion": ""})
+    assert plan.kind == "Plan" and plan.doc_date == date(2016, 5, 30) and plan.description == "Objetivos y metas"
+    unknown = SimpleNamespace(origin="carga", **empty)
+    apply_reading(unknown, {"tipo_documento": ""})
+    assert unknown.kind == UNKNOWN_KIND
+
+
+def test_index_consideration():
+    from sigeda.expediente import consideration
+
+    assert consideration("recibida", False, "C2.1.1.1", ["DIRECTA"], True) == "NO: copia idéntica de C2.1.1.1"
+    assert consideration("recibida", False, None, ["REFERENCIAL", "PARCIAL"], True).startswith("SÍ")
+    assert consideration("recibida", False, None, ["REFERENCIAL"], True).startswith("COMPLEMENTARIO")
+    assert consideration("recibida", False, None, [], False) == "REVISAR: sin punto ni descripción"
+    assert consideration("recibida", True, None, [], True).startswith("CONTEXTO")
+    assert consideration(None, False, None, [], True).startswith("SEGÚN LA PREGUNTA")

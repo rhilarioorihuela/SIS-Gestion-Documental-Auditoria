@@ -325,6 +325,7 @@ class Document(Scoped, Base):
     doc_number: Mapped[str | None] = mapped_column(String(250))
     doc_date: Mapped[date | None] = mapped_column(Date)
     issuer: Mapped[str | None] = mapped_column(String(250))
+    period: Mapped[str | None] = mapped_column(String(120))  # periodo que cubre el contenido (migración 0022)
     description: Mapped[str | None] = mapped_column(Text)
     parent_id: Mapped[str | None] = mapped_column(String(36))
 
@@ -509,6 +510,7 @@ class Evidence(Scoped, Base):
     created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     relation_type: Mapped[str | None] = mapped_column(String(30))
     confidence: Mapped[str | None] = mapped_column(String(10))
+    covers: Mapped[str | None] = mapped_column(Text)  # qué parte de lo pedido cubre el archivo (migración 0022)
     legacy_code: Mapped[str | None] = mapped_column(String(40))
     legacy_type: Mapped[str | None] = mapped_column(String(40))
     legacy_state: Mapped[str | None] = mapped_column(String(40))

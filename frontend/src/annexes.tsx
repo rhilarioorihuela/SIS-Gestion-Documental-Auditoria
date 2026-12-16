@@ -20,6 +20,9 @@ const PARALLEL = 3;  // anexos que la IA lee a la vez
 const folderOf = (file: AnnexFile) => file.path.includes('/') ? file.path.slice(0, file.path.lastIndexOf('/')) : '';
 const live = (file: AnnexFile) => file.relations.filter((relation) => relation.state !== 'rechazada');
 
+const ownData = (file: AnnexFile) => file.main ? '' : [[file.kind, file.doc_number].filter(Boolean).join(' '), file.doc_date && displayDate(file.doc_date),
+  file.issuer, file.period && `Periodo: ${file.period}`].filter(Boolean).join(' · ');
+
 function matches(file: AnnexFile, filter: Filter, text: string) {
   const relations = live(file);
   const ok = filter === 'todos' || (filter === 'sin' && !relations.length && !file.main && !file.complements)
@@ -27,7 +30,7 @@ function matches(file: AnnexFile, filter: Filter, text: string) {
     || (filter === 'confirmados' && relations.some((relation) => relation.state === 'confirmada'))
     || (filter === 'no_determinados' && relations.some((relation) => relation.relation_type === 'NO_DETERMINADA'));
   const needle = text.trim().toLowerCase();
-  return ok && (!needle || `${file.paper_code} ${file.path} ${file.description || ''}`.toLowerCase().includes(needle));
+  return ok && (!needle || `${file.paper_code} ${file.path} ${file.description || ''} ${ownData(file)}`.toLowerCase().includes(needle));
 }
 
 /**
@@ -61,6 +64,7 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
   const files = panel.files;
   const replace = (file: AnnexFile) => setPanel((current) => current && { ...current, files: current.files.map((entry) => entry.document_id === file.document_id ? file : entry) });
   const pending = files.filter((file) => !file.main && !live(file).length && !file.complements);
+  const incomplete = files.filter((file) => !file.main && file.relations.length > 0 && !file.kind);
   const proposals = files.flatMap((file) => file.relations.filter((relation) => relation.state === 'propuesta'));
   const sure = proposals.filter((relation) => relation.confidence === 'alta' && relation.relation_type !== 'NO_DETERMINADA');
   const confirmed = files.filter((file) => file.relations.some((relation) => relation.state === 'confirmada')).length;
@@ -98,11 +102,13 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
     catch (reason) { setError((reason as Error).message); }
   }
 
-  async function classifyAll() {
-    const queue = [...pending];
+  /** Lee los anexos con la IA. onlyData: completa su descripción, tipo, fecha y periodo sin cambiar relaciones. */
+  async function classifyAll(onlyData = false) {
+    const queue = onlyData ? [...incomplete] : [...pending];
     if (!queue.length) return;
-    if (!confirm(`La IA (Claude Haiku) leerá el nombre, las carpetas y las primeras páginas de ${queue.length} anexo(s).\n`
-      + `Costo aproximado: US$ ${(queue.length * 0.0008).toFixed(3)}. ¿Continuar?`)) return;
+    if (!confirm((onlyData ? 'Se completarán la descripción, el tipo, la fecha, el emisor y el periodo de cada archivo para el índice. '
+      + 'Las relaciones con los puntos no cambian.\n\n' : '') + `La IA (Claude Haiku) leerá el nombre, las carpetas y las primeras páginas de ${queue.length} anexo(s).\n`
+      + `Costo aproximado: US$ ${(queue.length * 0.001).toFixed(3)}. ¿Continuar?`)) return;
     stop.current = false; setError('');
     let done = 0, cost = 0;
     const problems: string[] = [];
@@ -112,7 +118,7 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
         const file = queue.shift()!;
         setProgress((current) => current && { ...current, current: file.name });
         try {
-          const result = await api<{ file: AnnexFile; cost_usd: number }>(`${path}/${file.document_id}/classify`, { method: 'POST' });
+          const result = await api<{ file: AnnexFile; cost_usd: number }>(`${path}/${file.document_id}/classify${onlyData ? '?solo_datos=true' : ''}`, { method: 'POST' });
           replace(result.file); cost += result.cost_usd || 0;
         } catch (reason) { problems.push(`${file.paper_code || file.name}: ${(reason as Error).message}`); }
         done += 1;
@@ -178,8 +184,11 @@ export function AnnexDialog({ api, base, fetchFile, letterId, receipt, readOnly,
           <progress max={progress.total} value={progress.done} />
           <button className="button secondary compact" onClick={() => { stop.current = true; }}><Square size={13} />Detener</button>
         </div> : <>
-          {panel.ai && pending.length > 0 && <button className="button primary compact" onClick={classifyAll}>
+          {panel.ai && pending.length > 0 && <button className="button primary compact" onClick={() => classifyAll()}>
             <Sparkles size={15} />Relacionar con IA ({pending.length} sin relacionar · aprox. US$ {panel.estimate.usd.toFixed(3)})</button>}
+          {panel.ai && incomplete.length > 0 && <button className="button secondary compact" onClick={() => classifyAll(true)}
+            title="Descripción, tipo, fecha, emisor y periodo propios de cada archivo, para el índice documental. No cambia las relaciones.">
+            <FileText size={15} />Completar datos del índice ({incomplete.length} · aprox. US$ {panel.incomplete.usd.toFixed(3)})</button>}
           {sure.length > 0 && <button className="button secondary compact" onClick={() => review(sure, 'confirmada')}>
             <Check size={15} />Confirmar las {sure.length} propuestas de confianza alta</button>}
           {files.some((file) => file.relations.length) && (corrector || !files.some((file) => file.relations.some((relation) => relation.state === 'confirmada')))
@@ -256,6 +265,7 @@ function FileRow({ file, tools, panel, points, canRelate, canEdit, corrector, re
             <input type="file" hidden onChange={(event) => { const upload = event.target.files?.[0]; event.target.value = ''; if (upload) replace(upload); }} /></label>
           <button className="link-button small-link danger-text" onClick={retire} title="Retirar el archivo (libera su código)"><Trash2 size={12} /> Retirar</button>
         </span>}</span>
+      {ownData(file) && <span className="annex-description"><strong>{ownData(file)}</strong></span>}
       {file.description && <span className="annex-description">{file.description}</span>}
       {file.reading_parts && <ReadingPartsLine file={file} initial={file.reading_parts} tools={tools} />}
       <div className="annex-chips">
@@ -268,7 +278,7 @@ function FileRow({ file, tools, panel, points, canRelate, canEdit, corrector, re
         const point = relation.item_id ? points.get(relation.item_id) : undefined;
         const type = relation.relation_type ? RELATION_TYPES[relation.relation_type] : undefined;
         return <span key={relation.id} className={`annex-chip ${relation.state} ${relation.relation_type === 'NO_DETERMINADA' ? 'undetermined' : ''}`}
-          title={`${STATES[relation.state]}${relation.confidence ? ` · confianza ${relation.confidence}` : ''}${relation.justification ? `\n${relation.justification}` : ''}${point ? `\n${point.numeral}. ${point.text}` : ''}`}>
+          title={`${STATES[relation.state]}${relation.confidence ? ` · confianza ${relation.confidence}` : ''}${relation.covers ? `\nCubre: ${relation.covers}` : ''}${relation.justification ? `\n${relation.justification}` : ''}${point ? `\n${point.numeral}. ${point.text}` : ''}`}>
           {relation.source === 'ia' && relation.state === 'propuesta' && <Sparkles size={12} />}
           {point ? <><strong>{point.code} · {point.numeral}</strong> {point.summary}</> : <strong>Sin punto</strong>}
           <em>{type?.label}{relation.confidence && relation.state === 'propuesta' ? ` · ${relation.confidence}` : ''}</em>

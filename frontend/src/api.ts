@@ -64,11 +64,13 @@ export interface DraftAttachment { document_id: string; name: string; size: numb
 export type AnnexRelationType = 'DIRECTA' | 'PARCIAL' | 'COMPLEMENTARIA' | 'REFERENCIAL' | 'NO_DETERMINADA';
 export interface AnnexRelation {
   id: string; request_id: string; item_id: string | null; relation_type: AnnexRelationType | null; confidence: string | null;
-  state: 'propuesta' | 'confirmada' | 'rechazada'; source: string; justification: string;
+  state: 'propuesta' | 'confirmada' | 'rechazada'; source: string; justification: string; covers: string | null;
 }
 export interface AnnexFile {
   occurrence_id: string; document_id: string; paper_code: string | null; path: string; name: string; size: number; mime: string;
   status: string; main: boolean; description: string | null; relations: AnnexRelation[];
+  /** Datos propios del archivo (no los del oficio que lo remite); kind vacío = la IA aún no los leyó. */
+  kind: string | null; doc_number: string | null; doc_date: string | null; issuer: string | null; period: string | null;
   /** Archivo del mismo documento que este anexo amplía o detalla. */
   complements: { occurrence_id: string; paper_code: string | null } | null;
   /** PDF de más de 200 MB: copias por rango de páginas para que una IA pueda leerlas (el original no cambia). */
@@ -81,6 +83,8 @@ export interface AnnexRequest { id: string; letter_id: string; code: string; lab
 export interface AnnexPanel {
   letter: { id: string; paper_code: string; kind: string; number: string | null; subject: string; annulled: boolean };
   requests: AnnexRequest[]; files: AnnexFile[]; ai: boolean; estimate: { files: number; usd: number };
+  /** Anexos ya relacionados a los que les falta el tipo, la fecha o el periodo en el índice. */
+  incomplete: { files: number; usd: number };
 }
 export interface IncomingDraft extends Omit<LetterDraft, 'proposal'> { proposal: IncomingProposal; attachments: DraftAttachment[] }
 export interface IncomingDraftList { items: IncomingDraft[]; ai: boolean; kinds: string[]; channels: string[] }

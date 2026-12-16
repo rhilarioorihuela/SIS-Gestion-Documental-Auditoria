@@ -205,11 +205,18 @@ def relations_by_document(ctx, letter):
     return result
 
 
+def own_data(entry):
+    """Datos propios del archivo que ayudan a decidir si abrirlo (solo los registrados)."""
+    values = {"TIPO_DOCUMENTO": entry["tipo"], "FECHA_DOCUMENTO": entry["fecha"].isoformat() if entry["fecha"] else None,
+              "PERIODO_QUE_CUBRE": entry["periodo"], "COPIA_DE": entry["copia_de"]}
+    return {key: value for key, value in values.items() if value}
+
+
 def inventory_record(number, entry, relations):
     linked = relations.get(entry["document_id"], [])
     return {"N": number, "ID_DOCUMENTO": entry["codigo"], "NOMBRE_ORIGINAL": entry["nombre"], "RUTA_ORIGINAL": entry["carpeta"],
             "EXTENSION": extension(entry["nombre"]).lstrip(".") or None, "DOCUMENTO_DE_REMISION": entry["documento"],
-            "ORIGEN": entry["origen"], "FECHA_RECEPCION": entry["recibido"], "DESCRIPCION_BREVE": entry["descripcion"],
+            "ORIGEN": entry["origen"], "FECHA_RECEPCION": entry["recibido"], "DESCRIPCION_BREVE": entry["descripcion"], **own_data(entry),
             "RELACIONES": linked, "SIN_VINCULAR_A_PUNTO": not linked,
             "TEXTO_EN_SADE": f"{entry['fragmentos']} fragmento(s), lectura {entry['lectura']}",
             "COMO_LEERLO": access_kind(entry["nombre"])}
@@ -284,16 +291,16 @@ def point_groups(view, point, documents):
     """Clasifica el inventario del pedido para un numeral: oficios, relacionados a él, sin relacionar y de otros."""
     own = {}
     for entry in point["received"]:
-        own.setdefault(entry["file_code"], []).append(
+        own.setdefault(entry["document_id"], []).append(
             {"TIPO_RELACION": entry["relation_type"], "ESTADO_VALIDACION": (entry["state"] or "").upper()})
     others = {}
     for other in view["points"]:
         if other["id"] != point["id"]:
             for entry in other["received"]:
-                others.setdefault(entry["file_code"], set()).add(other["numeral"])
+                others.setdefault(entry["document_id"], set()).add(other["numeral"])
     grouped = {name: [] for name, _ in GROUPS}
     for entry in documents.values():
-        code = entry["codigo"]
+        code = entry["document_id"]  # por contenido: una copia idéntica comparte las relaciones de su original
         if entry["origen"] == "comision":
             grouped["OFICIO_DEL_PEDIDO"].append((entry, {}))
         elif code in own:
@@ -310,7 +317,7 @@ def point_record(number, group, entry, extra):
     return {"N": number, "GRUPO": group, "ID_DOCUMENTO": entry["codigo"], "NOMBRE_ORIGINAL": entry["nombre"],
             "RUTA_ORIGINAL": entry["carpeta"], "EXTENSION": extension(entry["nombre"]).lstrip(".") or None,
             "DOCUMENTO_DE_REMISION": entry["documento"], "FECHA_RECEPCION": entry["recibido"],
-            "DESCRIPCION_BREVE": entry["descripcion"], **extra,
+            "DESCRIPCION_BREVE": entry["descripcion"], **own_data(entry), **extra,
             "TEXTO_EN_SADE": f"{entry['fragmentos']} fragmento(s), lectura {entry['lectura']}",
             "COMO_LEERLO": access_kind(entry["nombre"])}
 
@@ -368,7 +375,8 @@ def tool_point(ctx, session, letter, args, documents):
         "Este es el índice documental de SADE (INDICE_DOCUMENTAL.xlsx, hoja PUNTOS) filtrado para este numeral. Recórralo "
         "completo: mientras 'siguiente' no sea null, vuelva a llamar con ese 'desde'. Orden de revisión: 1) TODOS los "
         "RELACIONADO_AL_PUNTO, uno por uno y desde el original; 2) TODOS los SIN_RELACIONAR; 3) los RELACIONADO_A_OTRO_PUNTO "
-        "que por su nombre, descripción o una búsqueda de palabras clave puedan atender este numeral. Ábralos con "
+        "que por su nombre, descripción o una búsqueda de palabras clave puedan atender este numeral. Un archivo con COPIA_DE "
+        "es idéntico a ese otro: no lo abra dos veces. Ábralos con "
         "leer_paginas, leer_excel u obtener_documento aunque TEXTO_EN_SADE diga 0 fragmentos. Un archivo que no pueda "
         "abrir es «pendiente de verificación».")
     return result

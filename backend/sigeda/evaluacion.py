@@ -67,12 +67,16 @@ def chain_documents(ctx, letters):
     pages = dict(ctx.db.execute(select(m.Chunk.document_id, func.count()).where(
         m.Chunk.audit_id == ctx.audit_id, m.Chunk.document_id.in_([document.id for _, _, document, _ in rows]))
         .group_by(m.Chunk.document_id)).all()) if rows else {}
-    result, seen = [], set()
+    result, seen, first_code = [], set(), {}
     for occurrence, letter, document, received in rows:
         if occurrence.paper_code in seen or not occurrence.paper_code:
             continue
         seen.add(occurrence.paper_code)
-        result.append({"codigo": occurrence.paper_code, "nombre": document.name, "carpeta": occurrence.path or document.name,
+        original = first_code.setdefault(document.id, occurrence.paper_code)
+        own = letter.kind if occurrence.seq == 0 else document.kind
+        result.append({"tipo": own, "fecha": letter.issued if occurrence.seq == 0 else document.doc_date,
+                       "periodo": document.period, "copia_de": original if original != occurrence.paper_code else None,
+                       "codigo": occurrence.paper_code, "nombre": document.name, "carpeta": occurrence.path or document.name,
                        "documento": letter.paper_code, "origen": "comision" if letter.direction == "emitida" else "entidad",
                        "recibido": received.isoformat() if received else None, "fragmentos": pages.get(document.id, 0),
                        "lectura": document.status, "document_id": document.id, "descripcion": document.description})

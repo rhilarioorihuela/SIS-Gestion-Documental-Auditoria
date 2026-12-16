@@ -1,5 +1,14 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: índice documental optimizado
+
+- `pytest tests`: **42 aprobadas** (nuevas: `test_document_index`, `test_annex_own_data`, `test_index_consideration`). Base `sigeda_test`
+  migrada a `0022`. `npm run build` correcto.
+- Lectura real con Haiku 5.5 sobre el expediente ficticio (4 anexos: Excel, PDF escaneado, PDF digital e imagen): datos propios y
+  periodo registrados, fechas vacías donde no constan, y relaciones intactas con `solo_datos`. Costo: US$ 0.0040 en total (unos
+  US$ 0.001 por archivo; se ajustó el estimado de la pantalla). La imagen PNG se describió solo por su nombre (no se lee su contenido).
+- Captura en Edge de «Anexos y puntos» con «Completar datos del índice»: sin errores de página. Excel abierto en Microsoft Excel.
+
 ## Versión 0.3 (en desarrollo) — 15 de diciembre de 2026: lote en la Biblioteca con estados verificables
 
 - Edge (Playwright) con anfitrión simulado y los siete PDF del numeral 2 de C1.1.2 (C2.1.2.2, .11 a .16): un clic los procesa

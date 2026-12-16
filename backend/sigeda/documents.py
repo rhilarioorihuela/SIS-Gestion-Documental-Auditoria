@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from openpyxl import Workbook
+from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 from sqlalchemy import String, cast, exists, func, literal_column, or_, select
 
@@ -223,20 +224,24 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 def fill_sheet(sheet, headers, rows):
     sheet.append(headers)
+    for title in sheet[1]:
+        title.font, title.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor="0047B3")
+        title.alignment = Alignment(vertical="center")
     widths = [len(str(header)) for header in headers]
     for values in rows:
         sheet.append([value[:32767] if isinstance(value, str) else value for value in values])
         for index, cell in enumerate(sheet[sheet.max_row]):
+            cell.alignment = Alignment(vertical="top", wrap_text=True)
             if isinstance(cell.value, str):
                 # Evita inyección de fórmulas al abrir la exportación en Excel.
                 if cell.value.startswith(("=", "+", "-", "@", "\t", "\r")):
                     cell.data_type = "s"
                 if index < len(widths):
-                    widths[index] = max(widths[index], min(len(cell.value), 80))
+                    widths[index] = max(widths[index], min(len(cell.value), 130))
     sheet.freeze_panes = "A2"
     sheet.auto_filter.ref = sheet.dimensions
     for index, width in enumerate(widths, 1):
-        sheet.column_dimensions[get_column_letter(index)].width = min(65, max(12, width + 2))
+        sheet.column_dimensions[get_column_letter(index)].width = min(65 if len(headers) > 1 else 130, max(12, width + 5))
 
 
 def workbook(filename, sheets):

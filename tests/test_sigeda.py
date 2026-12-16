@@ -125,8 +125,7 @@ def test_imports(context):
             imported = {row["numeral"]: row for row in matrix if row["request_code"] == "REQ-DEMO-001"}
             assert imported["P01"]["imported_count"] == 1 and imported["P02"]["legacy_status"] == "SIN-RESPUESTA"
             book = load_workbook(BytesIO(user.call("GET", f"{base}/exports/indice", raw=True)), read_only=True)
-            assert book.sheetnames == ["PAQUETES", "DOCUMENTOS", "REQUERIMIENTOS", "RELACIONES", "PROCESAMIENTOS",
-                                       "PUNTOS", "CORRESPONDENCIA", "LEEME"]
+            assert book.sheetnames == ["LEEME", "CORRESPONDENCIA", "PUNTOS", "DOCUMENTOS", "RELACIONES", "REGISTRO_TECNICO"]
     # Una versión modificada del índice solo incorpora códigos nuevos.
     changed = files / "indice-v2.xlsx"
     book = load_workbook(files / "indice-sintetico.xlsx")
@@ -372,12 +371,81 @@ def test_paper_codes(context):
     folder = "C1_EMITIDOS/PARTE_1_ESTUDIO_PREVIO/C1.1.2 - Oficio 002-2026-EP"
     assert {"INDICE_DOCUMENTAL.xlsx", "LEEME.txt", f"{folder}/C1.1.2.1 - C1.1.2.1.txt", f"{folder}/C1.1.2.2 - C1.1.2.2.txt"} <= set(names)
     index = load_workbook(BytesIO(archive.read("INDICE_DOCUMENTAL.xlsx")), read_only=True)
-    rows = list(index["DOCUMENTOS"].iter_rows(min_row=2, values_only=True))
-    assert any(row[0] == "C1.1.2.1" and row[14] == f"{folder}/C1.1.2.1 - C1.1.2.1.txt" for row in rows)
+    rows = list(index["REGISTRO_TECNICO"].iter_rows(min_row=2, values_only=True))
+    assert any(row[0] == "C1.1.2.1" and row[1] == f"{folder}/C1.1.2.1 - C1.1.2.1.txt" for row in rows)
     codes = [row[0] for row in index["CORRESPONDENCIA"].iter_rows(min_row=2, values_only=True)]
     assert codes == ["C1.1.1", "C1.1.2", "C1.1.3", "C1.1.4", "C1.2.1", "C2.1.1", "C2.2.1"]
-    requests = list(index["REQUERIMIENTOS"].iter_rows(min_row=2, values_only=True))
-    assert [(row[0], row[1]) for row in requests] == [("REQ-C1.1.4", "C1.1.4")]
+    points = list(index["PUNTOS"].iter_rows(min_row=2, values_only=True))
+    assert [(row[0], row[1]) for row in points] == [("C1.1.4", "C1.1.4")]  # oficio sin puntos registrados
+
+
+def test_document_index(context):
+    """Índice documental: cada archivo con sus propios datos, los puntos que atiende y si conviene considerarlo."""
+    user, _, base, _ = context
+
+    def incoming(number, names, related, received):
+        draft = user.call("POST", f"{base}/incoming-drafts", 201, files={
+            "file": (f"{number}.pdf", synthetic_pdf(f"{number} {uuid4().hex}"), "application/pdf")})
+        annexes = [user.call("POST", f"{base}/incoming-drafts/{draft['id']}/attachments", 201,
+                             files={"file": (name, content, "text/plain")}, data={"path": f"Carpeta A/{name}"})
+                   for name, content in names]
+        return user.call("POST", f"{base}/incoming-drafts/{draft['id']}/accept", 201, json={
+            "entity": "Entidad ficticia", "subject": "Remite información", "issued": "2026-11-04", "received": received,
+            "channel": "Correo electrónico", "related": [{"letter_id": letter, "kind": "responde"} for letter in related],
+            "attachments": [entry["document_id"] for entry in annexes]})["letter"]
+
+    def outgoing(points, related=()):
+        draft = user.call("POST", f"{base}/letter-drafts", 201, files={
+            "file": ("pedido.pdf", synthetic_pdf(f"pedido {uuid4().hex}"), "application/pdf")})
+        return user.call("POST", f"{base}/letter-drafts/{draft['id']}/accept", 201, json={
+            "entity": "Entidad ficticia", "subject": "Pedido", "number": f"{uuid4().hex[:8]}-2026", "issued": "2026-11-02",
+            "letter_type": "requerimiento", "requests_info": True, "business_days": 5, "notified": "2026-11-02",
+            "channel": "SGD virtual", "related": list(related), "points": points})
+
+    asked = outgoing([{"numeral": "1", "text": "Remitir el POI 2026."}, {"numeral": "2", "text": "Remitir el PEI vigente."}])
+    oficio, pedido = asked["letter"]["paper_code"], asked["letter"]["id"]
+    shared = uuid4().bytes
+    first = incoming("carta-1", [("poi.txt", shared), ("suelto.txt", uuid4().bytes), ("rechazado.txt", uuid4().bytes)],
+                     [pedido], "2026-11-12")
+    second = incoming("carta-2", [("poi otra vez.txt", shared)], [pedido], "2026-11-05")
+    relations = f"{base}/correspondence/{first['id']}/annexes"
+    items = [item["id"] for item in user.call("GET", f"{base}/requests/{asked['request_id']}")["items"]]
+    files = {entry["paper_code"]: entry["document_id"] for entry in user.call("GET", relations)["files"]}
+    one, two = first["paper_code"], second["paper_code"]
+    user.call("POST", f"{relations}/{files[f'{one}.1']}/relations", 201, json={
+        "request_id": asked["request_id"], "item_id": items[0], "relation_type": "PARCIAL", "justification": "Trae el POI."})
+    bad = user.call("POST", f"{relations}/{files[f'{one}.3']}/relations", 201, json={
+        "request_id": asked["request_id"], "item_id": items[1], "relation_type": "DIRECTA"})
+    user.call("POST", f"{relations}/review", json={"ids": [bad["id"]], "state": "rechazada"})
+
+    book = load_workbook(BytesIO(user.call("GET", f"{base}/exports/indice", raw=True)), read_only=True)
+    table = lambda name: [dict(zip(rows[0], row)) for rows in [list(book[name].iter_rows(values_only=True))] for row in rows[1:]]
+    documents = {row["ID_DOCUMENTO"]: row for row in table("DOCUMENTOS")}
+    poi = documents[f"{one}.1"]
+    # El anexo no hereda la fecha, el tipo, el emisor ni el asunto del oficio de remisión; el principal sí los tiene
+    assert [poi[key] for key in ("TIPO_DOCUMENTO", "FECHA_DOCUMENTO", "EMISOR")] == [None] * 3
+    assert poi["DESCRIPCION"] == "FALTA DESCRIPCIÓN" and poi["CARPETA_ORIGINAL"] == "Carpeta A" and poi["OFICIO_DE_REMISION"] == one
+    assert documents[one]["FECHA_DOCUMENTO"] == "2026-11-04" and documents[one]["DESCRIPCION"] == "Remite información"
+    assert poi["ATIENDE_PUNTOS"] == f"{oficio}#1 (PARCIAL, CONFIRMADA)" and poi["CONSIDERAR_EN_ANALISIS"].startswith("SÍ")
+    # La copia idéntica muestra los mismos puntos y remite a su original; la relación rechazada no cuenta
+    copy = documents[f"{two}.1"]
+    assert copy["COPIA_DE"] == f"{one}.1" and copy["ATIENDE_PUNTOS"] == poi["ATIENDE_PUNTOS"]
+    assert copy["CONSIDERAR_EN_ANALISIS"] == f"NO: copia idéntica de {one}.1"
+    assert documents[f"{one}.3"]["ATIENDE_PUNTOS"] is None and documents[f"{one}.2"]["CONSIDERAR_EN_ANALISIS"].startswith("REVISAR")
+    linked = [row for row in table("RELACIONES") if row["ID_PUNTO"].startswith(f"{oficio}#")]
+    assert [(row["ID_PUNTO"], row["ID_DOCUMENTO"], row["COMENTARIO"], row["PROPUESTA_POR"]) for row in linked] == [
+        (f"{oficio}#1", f"{one}.1", "Trae el POI.", "Auditor")]
+    points = {row["ID_PUNTO"]: row for row in table("PUNTOS")}
+    assert points[f"{oficio}#1"]["ARCHIVOS_RELACIONADOS"] == f"{one}.1 (PARCIAL, CONFIRMADA)"
+    assert points[f"{oficio}#1"]["ESTADO_DE_LO_RECIBIDO"] == "CON DOCUMENTOS CONFIRMADOS"
+    assert points[f"{oficio}#2"]["ESTADO_DE_LO_RECIBIDO"] == "SIN DOCUMENTOS"
+    assert points[f"{oficio}#1"]["ARCHIVOS_DEL_PEDIDO_SIN_RELACIONAR"] == 4  # dos cartas y dos anexos; la copia no cuenta
+    letters = {row["CODIGO"]: row for row in table("CORRESPONDENCIA")}
+    assert letters[oficio]["VENCE"] == "2026-11-09" and letters[oficio]["FECHA_NOTIFICACION"] == "2026-11-02"
+    assert letters[one]["DIAS_HABILES_FUERA_DE_PLAZO"] == f"3 (respecto de {oficio})"
+    assert letters[two]["DIAS_HABILES_FUERA_DE_PLAZO"] is None and letters[two]["FECHA_RECEPCION"] == "2026-11-05"
+    technical = {row["ID_DOCUMENTO"]: row for row in table("REGISTRO_TECNICO")}
+    assert set(technical) == set(documents) and len(technical[f"{one}.1"]["HUELLA_SHA256"]) == 64
 
 
 def test_holidays(context):
@@ -1457,10 +1525,12 @@ def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
     # La hoja PUNTOS del Excel índice tiene la misma clasificación
     book = load_workbook(BytesIO(admin.call("GET", f"{demo_base}/exports/indice", raw=True)), read_only=True)
     sheet = list(book["PUNTOS"].iter_rows(values_only=True))
-    header, seventh_row = sheet[0], next(row for row in sheet[1:] if row[4] == "7")
+    header_at = sheet[0].index("PUNTO")
+    header, seventh_row = sheet[0], next(row for row in sheet[1:] if row[header_at] == "7")
     row7 = dict(zip(header, seventh_row, strict=True))
     assert row7["ID_PEDIDO"] == pedido and row7["ARCHIVOS_RELACIONADOS"].startswith(f"{excel} (")
-    assert scan["ID_DOCUMENTO"] in row7["ARCHIVOS_SIN_RELACIONAR"] and "(punto 2)" in row7["ARCHIVOS_DE_OTROS_PUNTOS"]
+    assert row7["ARCHIVOS_DEL_PEDIDO_SIN_RELACIONAR"] == 3 and row7["ARCHIVOS_DE_OTROS_PUNTOS"] == 1
+    assert row7["ID_PUNTO"] == f"{pedido}#7"
     assert row7["CONSULTA_MCP"] == f"indice_punto pedido={pedido} punto=7"
 
     # Excel pendiente de indexación: hojas, búsqueda en TODAS las columnas (JQ4 está más allá de la 200) y rango
