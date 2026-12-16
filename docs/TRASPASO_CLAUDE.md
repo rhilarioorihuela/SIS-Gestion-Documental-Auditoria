@@ -1,6 +1,6 @@
 # Traspaso para continuar con Claude Code en otro equipo
 
-Resumen del contexto acordado con el usuario hasta el 14/12/2026, para seguir trabajando desde otro equipo (por ejemplo,
+Resumen del contexto acordado con el usuario hasta el 16/12/2026, para seguir trabajando desde otro equipo (por ejemplo,
 en casa). Complementa `CLAUDE.md`, que Claude Code carga solo. **El repositorio es público**: aquí no van correos, claves,
 contraseñas, cuentas de facturación ni identificadores de carpetas de Drive.
 
@@ -70,14 +70,35 @@ contraseñas, cuentas de facturación ni identificadores de carpetas de Drive.
   principal.
 - Costos de IA: tablero solo para administración, con costo en US$ y en soles.
 
+## Decisiones del 15 y 16/12/2026
+
+- **Permisos:** los integrantes registran; corrigen jefe, supervisor o administración (que trabaja en todas las auditorías). El integrante usa
+  «Solicitar corrección». Cada ruta verifica el rol en el servidor, no solo en la pantalla.
+- **Lectura en ChatGPT:** SADE entrega los originales por MCP sin esperar el OCR (lectura automática del servidor en pausa) y se usa **un chat por
+  numeral**, con tres grupos: relacionados, sin relacionar y de otros puntos. Límite por archivo: 750 MB, no subirlo sin preguntar.
+- **Índice Excel:** rige el formato del 16/12/2026. No se importará nada de otros sistemas: SADE empieza limpio en 2027.
+- **Preguntas de auditoría:** Sonnet por defecto y Opus para las complejas (definitivo, salvo que el usuario reporte omisiones). SADE termina al entregar
+  la indicación: la respuesta de ChatGPT **no** se guarda y **no** se agrega verificación automática de citas (crearía una falsa expectativa). No volver a
+  proponer ninguna de las dos cosas.
+- **Hacer reiterativo:** uno por oficio, no por punto; exige todos los puntos evaluados, salvo que no haya llegado nada. ChatGPT redacta el Word con la
+  plantilla de la comisión, que está fuera de Git (`insumos/reiterativos`) y debe copiarse aparte al otro equipo.
+- **Tablero de entregables:** reglas en `docs/BUSINESS_RULES.md`. Se diseñó con los cronogramas de la comisión (`insumos/seguimiento_avances`, fuera de
+  Git porque tienen nombres, códigos y vacaciones).
+- El usuario cuida el costo: mostrar siempre el estimado antes de gastar en IA.
+
+## Qué falta copiar a mano al otro equipo
+
+No está en GitHub, a propósito: la carpeta `insumos/`, la clave de Anthropic, el `.env`, la base de datos y los archivos originales. Para programar no
+hacen falta: las pruebas usan datos ficticios. Las notas internas de Claude tampoco se suben porque contienen datos de cuentas; lo necesario está aquí.
+
 ## Pendientes
 
-- Confirmar que los colegas entran a `sade-ade.lat` desde la red CGR; si no, solicitar categoría a FortiGuard y
-  autorización a la mesa de ayuda.
-- Prueba real de la conexión MCP con ChatGPT usando la dirección del servidor.
-- Calidad: integración continua en GitHub (pruebas y compilación automáticas), ruff/mypy y ESLint, pruebas de pantallas,
-  dividir `workflow.py` e `imports.py`, respaldos automáticos y monitoreo en el servidor.
-- «Cerrar y archivar auditoría»: el usuario debe responder el formato de la base de la CGR, el tipo de Drive, qué registro
-  mínimo queda en SADE y el plazo de conservación.
-- Fase 4 (índice ampliado y MCP de solo lectura), fase 5 (importar el índice de Drive), decidir el modo demostración para
-  la presentación y el pull request de `mejoras-v0.2` a `main` cuando el usuario lo pida.
+- **Tablero:** que el usuario lo pruebe en el servidor y ajuste los pesos; luego, cronograma y fichas de revisión del Estudio Previo y del Plan.
+- **Reiterativo:** primera prueba real en ChatGPT.
+- **Preguntas:** actualizar las herramientas del conector de ChatGPT (para ver `buscar_indice`) y probar una pregunta completa.
+- **Celular:** la cabecera desborda el ancho en todas las pantallas.
+- Calidad: integración continua en GitHub, ruff/mypy y ESLint, pruebas de pantallas, dividir `workflow.py` e `imports.py`, respaldos automáticos y
+  monitoreo en el servidor.
+- «Cerrar y archivar auditoría»: falta que el usuario defina el formato de la base de la CGR, el tipo de Drive, qué registro mínimo queda en SADE y el
+  plazo de conservación.
+- Estado por punto en la cadena de reiterativos, modo demostración para la presentación y pull request de `mejoras-v0.2` a `main` cuando el usuario lo pida.

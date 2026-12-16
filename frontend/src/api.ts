@@ -356,3 +356,38 @@ export interface AuditQuestion extends QuestionBrief {
     review: { interpretation: string; usage: { cost_usd?: number } } | null;
   } | null;
 }
+
+/** Tablero de entregables: partes con peso, tareas por persona y bitácora. */
+export type BoardStatus = 'por_iniciar' | 'en_proceso' | 'en_revision' | 'observada' | 'terminada';
+export interface BoardSummary {
+  stage: string; label: string; deliverable: string; parts: number; weight: number; progress: number; expected: number;
+  to_validate: number; open: boolean; current: boolean; closed: boolean;
+}
+export interface BoardTask {
+  id: string; part_id: string; title: string; assignee_id: string | null; assignee: string | null;
+  start: string | null; end: string | null; done_on: string | null; late: boolean;
+}
+export interface BoardPart {
+  id: string; stage: string; title: string; weight: number; status: BoardStatus; responsible_id: string | null; responsible: string | null;
+  responsible_left: boolean; start: string | null; end: string | null; first_start: string | null; first_end: string | null; rescheduled: boolean;
+  progress: number; expected: number; alert: 'vencida' | 'atrasada' | null; validated_by: string | null; validated_at: string | null;
+  last_report: string | null; limitations: number; comments: number; tasks: BoardTask[]; can_report: boolean; is_responsible: boolean;
+}
+export interface BoardPerson { id: string; name: string; role: string }
+export interface BoardCompliance extends BoardPerson {
+  parts: number; weight: number; parts_progress: number | null; parts_late: number;
+  tasks: number; tasks_done: number; tasks_on_time: number; tasks_late: number; last_report: string | null;
+}
+export interface Board {
+  summary: BoardSummary; today: string; threshold: number; parts: BoardPart[]; commission: BoardPerson[]; people: BoardCompliance[];
+  me: string; can_manage: boolean; can_validate: boolean;
+}
+export interface BoardEntry {
+  id: string; part_id: string; kind: 'avance' | 'comentario' | 'observacion' | 'conformidad' | 'reprogramacion'; day: string;
+  progress: number | null; text: string; limitation: string; resolution: string; resolved_by: string | null; resolved_at: string | null;
+  author_id: string; author: string | null; created: string; part?: string; stage?: string; deliverable?: string;
+}
+export interface BoardMeeting {
+  day: string; today: string; workday: boolean; people: (BoardPerson & { expected: boolean; entries: BoardEntry[] })[];
+  others: BoardEntry[]; limitations: BoardEntry[]; can_decide: boolean;
+}

@@ -1764,3 +1764,89 @@ def test_audit_questions(context, monkeypatch):
     admin.call("GET", f"{demo}/questions/{question['id']}", 404)
     assert call("indice_pedido", pedido="P1")["isError"]
     assert [entry["code"] for entry in admin.call("GET", f"{demo}/questions")["items"]] == ["P2"]
+
+
+def test_deliverable_board(context):
+    """Tablero: pesos, avance solo del responsable, tareas sin impacto, limitaciones, conformidad y apertura desde 90 %."""
+    chief, other, _, _ = context
+    people = {entry["email"]: entry["id"] for entry in chief.call("GET", "/people")}
+    helper, boss = people["integrante@sigeda.demo"], people["jefe@sigeda.demo"]
+    audit = chief.call("POST", "/audits", 201, json={"name": "Tablero", "entity": "Entidad ficticia", "period": "2026",
+                                                     "commission": commission(chief, [helper, person(chief)])})
+    base = f"/audits/{audit['id']}"
+    board = f"{base}/board"
+    chief.call("POST", f"{base}/stage/start")
+    outsider = person(chief, "Persona Ajena")
+    other.call("POST", f"{board}/planeamiento/template", 403)
+    chief.call("POST", f"{board}/planificacion/template", 409)  # la etapa siguiente aún no se abre
+    view = chief.call("POST", f"{board}/planeamiento/template", 201)
+    chief.call("POST", f"{board}/planeamiento/template", 409)
+    assert view["summary"]["weight"] == 100 and view["summary"]["progress"] == 0 and len(view["parts"]) == 6
+    part = view["parts"][3]
+    path, dates = f"{board}/parts/{part['id']}", {"start": "2026-01-05", "end": "2026-01-16"}
+    chief.call("PUT", path, 422, json={"title": part["title"], "responsible_id": outsider, **dates})
+    chief.call("PUT", path, 422, json={"title": part["title"], "responsible_id": helper, "start": "2026-01-05"})
+    view = chief.call("PUT", path, json={"title": part["title"], "responsible_id": helper, **dates})
+    assert view["parts"][3]["alert"] == "vencida" and not view["parts"][3]["rescheduled"]
+    # Reprogramar exige motivo y conserva la fecha inicial.
+    chief.call("PUT", path, 422, json={"title": part["title"], "responsible_id": helper, "start": "2026-01-05", "end": "2026-01-23"})
+    moved = chief.call("PUT", path, json={"title": part["title"], "responsible_id": helper, "start": "2026-01-05", "end": "2026-01-23",
+                                          "reason": "La entidad pidió más plazo"})["parts"][3]
+    assert moved["rescheduled"] and moved["first_end"] == "2026-01-16" and moved["end"] == "2026-01-23"
+    # El porcentaje lo registra solo el responsable; quien apoya registra actividades y limitaciones.
+    entry = {"text": "Redacté la materialidad económica"}
+    chief.call("POST", f"{path}/entries", 403, json={**entry, "progress": 10})
+    task = chief.call("PUT", f"{board}/tasks/{part['tasks'][0]['id']}", json={"title": "Selección", "assignee_id": boss, "start": None, "end": None})
+    chief.call("POST", f"{path}/entries", 403, json={**entry, "progress": 10})
+    view = chief.call("POST", f"{path}/entries", 201, json={**entry, "limitation": "Falta el reporte presupuestal"})
+    assert view["parts"][3]["progress"] == 0 and view["parts"][3]["status"] == "en_proceso" and view["parts"][3]["limitations"] == 1
+    other.call("POST", f"{path}/entries", 422, json=entry)
+    other.call("POST", f"{path}/entries", 422, json={**entry, "progress": 10, "day": "2099-01-01"})
+    view = other.call("POST", f"{path}/entries", 201, json={**entry, "progress": 60})
+    assert view["parts"][3]["progress"] == 60 and view["summary"]["progress"] == 21  # 35 % x 60 %
+    view = other.call("POST", f"{path}/entries", 201, json={**entry, "progress": 20, "day": "2026-01-06"})
+    assert view["parts"][3]["progress"] == 60  # un registro atrasado no reemplaza al último
+    # Las tareas no mueven el avance y muestran el cumplimiento de cada persona.
+    mine = task["parts"][3]["tasks"][0]["id"]
+    view = chief.call("POST", f"{board}/tasks/{mine}/done", json={"done": True})
+    record = next(entry for entry in view["people"] if entry["id"] == boss)
+    assert view["summary"]["progress"] == 21 and (record["tasks"], record["tasks_done"]) == (1, 1)
+    added = other.call("POST", f"{path}/tasks", 201, json={"title": "Tarea que agrega el responsable", "assignee_id": helper})
+    assert len(added["parts"][3]["tasks"]) == len(part["tasks"]) + 1
+    other.call("POST", f"{board}/parts/{view['parts'][0]['id']}/tasks", 403, json={"title": "En una parte ajena"})
+    # Reunión del día: registros, quién falta y decisión sobre la limitación.
+    meeting = other.call("GET", f"{board}/meeting")
+    assert [len(one["entries"]) for one in meeting["people"] if one["id"] in (boss, helper)] == [1, 1]
+    limitation = meeting["limitations"][0]["id"]
+    other.call("POST", f"{board}/entries/{limitation}/resolve", 403, json={"text": "Yo lo resuelvo"})
+    chief.call("POST", f"{board}/entries/{limitation}/resolve", json={"text": "Se pedirá por correo"})
+    chief.call("POST", f"{board}/entries/{limitation}/resolve", 409, json={"text": "Otra vez"})
+    assert chief.call("GET", f"{board}/meeting")["limitations"] == []
+    # Revisión de pares, conformidad y observación.
+    chief.call("POST", f"{path}/validate", 409)
+    chief.call("POST", f"{path}/comments", 201, json={"text": "Precisar la fuente del cuadro"})
+    note = next(one for one in chief.call("GET", f"{path}/entries") if one["kind"] == "comentario")
+    assert other.call("POST", f"{board}/entries/{note['id']}/resolve", json={"text": "Corregido"})["parts"][3]["comments"] == 0
+    assert other.call("POST", f"{path}/entries", 201, json={**entry, "progress": 100})["parts"][3]["status"] == "en_revision"
+    other.call("POST", f"{path}/validate", 403)
+    assert chief.call("POST", f"{path}/observe", json={"text": "Falta sustento", "progress": 80})["parts"][3]["status"] == "observada"
+    other.call("POST", f"{path}/entries", 201, json={**entry, "progress": 100})
+    assert chief.call("POST", f"{path}/validate")["parts"][3]["status"] == "terminada"
+    other.call("POST", f"{path}/entries", 409, json={**entry, "progress": 100})
+    chief.call("POST", f"{path}/remove", 409)
+    # Pesos: deben sumar 100. Con menos de 90 % no se cierra la etapa; desde 90 % se abre el tablero siguiente.
+    closing = {"number": "EP-1", "approved_on": "2026-03-01", "commission": commission(chief, [helper])}
+    chief.call("POST", f"{base}/stage/close", 409, json=closing)
+    weights = [{"id": one["id"], "weight": 91 if one["id"] == part["id"] else 0} for one in view["parts"]]
+    chief.call("PUT", f"{board}/planeamiento/weights", 422, json={"weights": weights})
+    weights[0]["weight"] = 9
+    other.call("PUT", f"{board}/planeamiento/weights", 403, json={"weights": weights})
+    assert chief.call("PUT", f"{board}/planeamiento/weights", json={"weights": weights})["summary"]["progress"] == 91
+    states = {one["stage"]: one["open"] for one in other.call("GET", board)}
+    assert states == {"planeamiento": True, "planificacion": True, "ejecucion": False, "elaboracion_informe": False}
+    assert len(chief.call("POST", f"{board}/planificacion/template", 201)["parts"]) == 7
+    assert chief.call("POST", f"{base}/stage/close", json=closing)["audit"]["stage"] == "planificacion"
+    # El tablero de la etapa cerrada se sigue completando.
+    first = view["parts"][0]
+    chief.call("PUT", f"{board}/parts/{first['id']}", json={"title": first["title"], "responsible_id": helper, **dates})
+    assert other.call("POST", f"{board}/parts/{first['id']}/entries", 201, json={**entry, "progress": 100})["summary"]["progress"] == 100

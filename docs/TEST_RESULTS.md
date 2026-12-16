@@ -1,5 +1,12 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: tablero de entregables
+
+- `pytest tests`: **45 aprobadas** (nueva: `test_deliverable_board`: permisos, reprogramación con motivo, avance solo del responsable, tareas sin impacto,
+  limitaciones, conformidad, observación, pesos, bloqueo del cierre y apertura desde 90 %). Base `sigeda_test` migrada a `0024`. `npm run build` correcto.
+- Recorrido en Edge con una auditoría ficticia, como jefatura y como integrante: sin errores de página. En celular las columnas se apilan; persiste el
+  desborde de ancho de la cabecera que ya tenían todas las pantallas.
+
 ## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: hacer reiterativo
 
 - `pytest tests`: **44 aprobadas**; la prueba de evaluación por punto cubre el bloqueo sin evaluación, el reiterativo total sin respuestas, el parcial y el punto completo que ya no se reitera. `npm run build` correcto.

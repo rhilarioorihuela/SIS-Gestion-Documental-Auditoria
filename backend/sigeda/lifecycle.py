@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException
 from pydantic import Field
 from sqlalchemy import delete, select, text
 
-from . import models as m, schemas as s
+from . import models as m, schemas as s, tablero
 from .security import CHIEF_ROLES, Account, Scope, account, managed, session, set_scope, viewer
 from .workflow import Access, api, audits, log, row
 
@@ -272,6 +272,7 @@ def close_stage(data: StageClose, ctx: Access):
     stage = audit.stage
     if stage not in m.DELIVERABLES:
         raise HTTPException(409, "La etapa actual no se cierra con un entregable.")
+    tablero.check_closing(ctx, stage)
     if data.number is None and stage != "ejecucion":
         raise HTTPException(422, f"Indique el número del {m.DELIVERABLES[stage]}.")
     if data.notified_on and data.notified_on < data.approved_on:

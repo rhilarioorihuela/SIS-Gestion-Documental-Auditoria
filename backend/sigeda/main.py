@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .config import AUTH_MODE, DEMO_MODE, JWT_SECRET, Session, flag
 from .workflow import api, audits
-from . import accounts, costos, documents, holidays, imports, letters, lifecycle, oficios, respuestas, anexos, partes, cadena, evaluacion, correcciones, preguntas, reiterativo  # noqa: F401  (registran rutas)
+from . import accounts, costos, documents, holidays, imports, letters, lifecycle, oficios, respuestas, anexos, partes, cadena, evaluacion, correcciones, preguntas, reiterativo, tablero  # noqa: F401  (registran rutas)
 
 logger = logging.getLogger("sigeda.http")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")

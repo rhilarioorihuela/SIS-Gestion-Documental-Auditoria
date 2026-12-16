@@ -3,7 +3,7 @@ import './theme-cgr.css';
 import {
   Archive, ArrowDownLeft, ArrowRight, Building2, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Database, FileUp, FolderTree,
   Coins, KeyRound, LayoutDashboard, LogOut, Mail, Menu, MessageCircleQuestion, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
-} from 'lucide-react';
+  SquareKanban } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, downloader, fileFetcher, json } from './api';
@@ -13,14 +13,14 @@ import { DashboardPage } from './dashboard';
 import { HolidaysPage } from './holidays';
 import { AuditSheetPage, ROLE_LABELS } from './lifecycle';
 import {
-  AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
+  AuditsPage, BoardPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
   EvaluationPage, LetterSheetPage, ReiterativePage, RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
 } from './pages';
 import { QuestionsPage } from './questions';
 import { Field, Form, Heading, Message, Modal, PasswordInput, value } from './ui';
 
 const modules = [
-  { group: 'General', items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { key: 'auditorias', label: 'Auditorías', icon: Building2 }, { key: 'ficha', label: 'Ficha y etapas', icon: Milestone }] },
+  { group: 'General', items: [{ key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard }, { key: 'auditorias', label: 'Auditorías', icon: Building2 }, { key: 'ficha', label: 'Ficha y etapas', icon: Milestone }, { key: 'tablero', label: 'Tablero de entregables', icon: SquareKanban }] },
   { group: 'Gestión documental', items: [
     { key: 'emitida', label: 'Correspondencia emitida', icon: Send },
     { key: 'recibida', label: 'Correspondencia recibida', icon: ArrowDownLeft },
@@ -183,6 +183,7 @@ function App() {
       case 'emitida': case 'recibida': content = current.detail
         ? <LetterSheetPage {...pageProps} key={`${base}-${current.detail}`} direction={current.page as 'emitida' | 'recibida'} />
         : <CorrespondencePage {...pageProps} key={`${base}-${current.page}`} direction={current.page as 'emitida' | 'recibida'} />; break;
+      case 'tablero': content = <BoardPage {...pageProps} key={`${base}-tablero`} />; break;
       case 'papeles': content = <WorkPapersPage {...pageProps} key={base} />; break;
       case 'requerimientos': content = <RequestsPage {...pageProps} key={`${base}-${current.detail || ''}`} />; break;
       case 'matriz': content = <MatrixPage {...pageProps} key={base} />; break;

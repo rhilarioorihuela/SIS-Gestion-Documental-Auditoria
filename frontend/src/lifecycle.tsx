@@ -1,6 +1,6 @@
 import { CheckCircle2, Circle, CircleDot, Pencil, Users } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import type { Audit, Client, CommissionEntry, CommissionInput, Member, Overview, Person, StageView, SupervisionSummary, User } from './api';
+import type { BoardSummary, Audit, Client, CommissionEntry, CommissionInput, Member, Overview, Person, StageView, SupervisionSummary, User } from './api';
 import { json } from './api';
 import { Badge, Field, Form, Heading, Message, Modal, Remote, Table, displayDate, isChief, nullable, value } from './ui';
 
@@ -90,7 +90,11 @@ function CloseStage({ api, base, stage, overview, people, close, done }: {
 }) {
   const toPart2 = stage.id === 'planeamiento';
   const numberOptional = stage.id === 'ejecucion';
-  return <Modal title={`Cerrar ${stage.label}: ${stage.deliverable}`} close={close}><Form close={close} label="Cerrar etapa" onSave={async (form) => {
+  return <Modal title={`Cerrar ${stage.label}: ${stage.deliverable}`} close={close}><Remote<BoardSummary[]> api={api} path={`${base}/board`}>{(boards) => {
+    const board = boards.find((entry) => entry.stage === stage.id);
+    if (board && board.parts > 0 && board.progress < 90) return <div className="editor"><Message value={`El tablero del ${stage.deliverable} va en ${board.progress.toLocaleString('es-PE')} %. La etapa se puede cerrar desde 90 %.`} />
+      <div className="form-actions"><button className="button secondary" onClick={close}>Entendido</button><a className="button primary" href="#/tablero">Ir al tablero</a></div></div>;
+    return <Form close={close} label="Cerrar etapa" onSave={async (form) => {
     if (!confirm(`Se registrará el ${stage.deliverable} y la auditoría pasará a la siguiente etapa. Las etapas no se pueden retroceder. ¿Continuar?`)) return;
     const document_id = await uploadOptional(api, base, form, 'document');
     const notification_document_id = await uploadOptional(api, base, form, 'notification_document');
@@ -113,7 +117,9 @@ function CloseStage({ api, base, stage, overview, people, close, done }: {
     <Field label="Observaciones"><textarea name="notes" rows={2} maxLength={3000} /></Field>
     {toPart2 && <><Message kind="info" value="Se inicia la Parte 2 (Planificación, Ejecución y Elaboración de Informe). Confirme la comisión que continúa o modifíquela." />
       <CommissionFields people={people} initial={currentCommission(overview.commission, 1)} /></>}
-  </Form></Modal>;
+    {board && board.parts > 0 && board.progress < 100 && <Message kind="info" value={`El tablero va en ${board.progress.toLocaleString('es-PE')} %. Podrá seguir completándolo después de cerrar la etapa.`} />}
+  </Form>;
+  }}</Remote></Modal>;
 }
 
 function NotificationDialog({ api, base, stage, close, done }: {

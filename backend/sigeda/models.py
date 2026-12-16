@@ -710,3 +710,61 @@ class AuditQuestion(Scoped, Base):
     analyzed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class BoardPart(Scoped, Base):
+    """Parte del entregable de una etapa: peso, responsable, fechas y avance. Migración 0024."""
+
+    __tablename__ = "board_parts"
+    __table_args__ = scoped()
+    stage: Mapped[str] = mapped_column(String(40))
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(300))
+    weight: Mapped[float] = mapped_column(Numeric(5, 2, asdecimal=False), default=0)
+    responsible_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    start: Mapped[date | None] = mapped_column(Date)
+    end: Mapped[date | None] = mapped_column(Date)
+    first_start: Mapped[date | None] = mapped_column(Date)  # Fechas del plan inicial: no cambian al reprogramar.
+    first_end: Mapped[date | None] = mapped_column(Date)
+    progress: Mapped[int] = mapped_column(Integer, default=0)
+    started: Mapped[bool] = mapped_column(Boolean, default=False)
+    observed: Mapped[bool] = mapped_column(Boolean, default=False)
+    validated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    validated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class BoardTask(Scoped, Base):
+    """Tarea de una persona dentro de una parte: mide su cumplimiento y no cambia el avance de la parte."""
+
+    __tablename__ = "board_tasks"
+    __table_args__ = scoped(ref("part_id", "board_parts"))
+    part_id: Mapped[str] = mapped_column(String(36), index=True)
+    position: Mapped[int] = mapped_column(Integer)
+    title: Mapped[str] = mapped_column(String(500))
+    assignee_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    start: Mapped[date | None] = mapped_column(Date)
+    end: Mapped[date | None] = mapped_column(Date)
+    done_on: Mapped[date | None] = mapped_column(Date)
+    done_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class BoardEntry(Scoped, Base):
+    """Bitácora de una parte: avance diario, revisión de pares, observación, conformidad y reprogramación."""
+
+    __tablename__ = "board_entries"
+    __table_args__ = scoped(ref("part_id", "board_parts"))
+    part_id: Mapped[str] = mapped_column(String(36), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    day: Mapped[date] = mapped_column(Date)
+    progress: Mapped[int | None] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text, default="")
+    limitation: Mapped[str] = mapped_column(Text, default="")
+    resolution: Mapped[str] = mapped_column(Text, default="")  # Decisión sobre la limitación o atención del comentario.
+    resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

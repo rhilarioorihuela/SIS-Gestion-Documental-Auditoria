@@ -66,6 +66,23 @@
 - La versión del índice es la huella del texto compacto: cambia solo si cambian puntos, documentos, descripciones o relaciones. Si cambió desde el análisis, la pantalla lo avisa.
 - Volver a analizar reemplaza la lista y se confirma antes, con su costo. El costo acumulado de la pregunta queda visible.
 
+## Tablero de entregables (0.3)
+
+Acordado el 16/12/2026. Plan fijo (partes, pesos y fechas) con seguimiento diario.
+
+- Hay un tablero por etapa. La jefatura (o la administración) define las partes, sus pesos (suman 100 %), el responsable y las fechas.
+- Solo el **responsable** registra el porcentaje de su parte, hasta 100 %. Quien tiene tareas en ella registra actividades y limitaciones.
+- Las **tareas** tienen persona y fechas, miden el cumplimiento individual y no cambian el porcentaje. Las organiza la jefatura o el responsable.
+- Al 100 %, la parte pasa a «En revisión». El jefe de comisión (o el supervisor, con las mismas facultades) da la conformidad o la devuelve con
+  observaciones e indica el avance en que queda. El avance cuenta para el entregable desde que se registra, aunque falte la conformidad.
+- Avance del entregable: suma de peso por avance. El esperado se calcula con los días hábiles transcurridos de cada parte.
+- Las limitaciones quedan abiertas hasta que el jefe o el supervisor registra su decisión. Los comentarios de **revisión de pares** los deja cualquier
+  persona de la comisión y los atiende el responsable o la jefatura.
+- Cambiar fechas ya fijadas exige motivo; se conserva el plan inicial.
+- La etapa no se cierra con el tablero por debajo de **90 %**. Si la etapa no tiene tablero organizado, el cierre no se bloquea.
+- Desde 90 % se abre el **tablero** de la etapa siguiente aunque la anterior no se haya cerrado; la etapa formal (y la parte de los códigos C) cambia
+  solo al registrar el entregable. El tablero de una etapa cerrada se sigue completando.
+
 ## Índice documental y expediente para IA (0.3)
 
 - `exports/indice` (formato del 16/12/2026, decisión del usuario; reemplaza las cinco hojas históricas porque el sistema empieza limpio en 2027 y no se importará nada): `LEEME`, `CORRESPONDENCIA` (a qué responde cada oficio, recepción, plazo y días hábiles fuera de plazo), `PUNTOS` (una fila por punto; el de un reiterativo remite al original), `DOCUMENTOS` (qué es cada archivo, periodo que cubre, puntos que atiende y `CONSIDERAR_EN_ANALISIS`), `RELACIONES` (qué cubre y por qué) y `REGISTRO_TECNICO` (ruta en el expediente, huella, tamaño). Las hojas se cruzan por código C e `ID_PUNTO` = `<oficio>#<numeral>`. Un anexo **nunca** hereda la fecha, el tipo, el emisor ni el asunto del oficio que lo remite: lo desconocido queda vacío y sin descripción dice «FALTA DESCRIPCIÓN». Las relaciones rechazadas no se incluyen y una copia idéntica remite a su original.
