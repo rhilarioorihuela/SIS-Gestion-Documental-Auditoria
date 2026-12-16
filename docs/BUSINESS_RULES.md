@@ -55,6 +55,15 @@
 - El código lo asigna el sistema y no se edita. Es independiente del identificador interno. Al anular un registro (con motivo) su código queda libre y lo toma el siguiente documento del mismo tipo y parte; el registro anulado se conserva con su código anterior para trazabilidad.
 - Importación histórica: los códigos `C1.n` de la Parte 1 se convierten a `C1.1.n` y el código original queda como referencia (`legacy_paper_code`).
 
+## Preguntas de auditoría (0.3)
+
+- Código `P<n>`, correlativo por auditoría. Las registra, modifica y analiza toda la comisión; las retira su autor o quien corrige.
+- **Claude Opus elige, no responde**, y solo ve el índice compacto: nunca abre archivos. Se descarta todo código que no exista en el índice.
+- Grupo B = el documento atiende un punto elegido; grupo C = los demás. Lo que no tiene descripción llega **sin marcar**: decide el auditor.
+- El auditor aprueba la lista; a ChatGPT va solo la indicación (pregunta, puntos, documentos aprobados con su motivo). Si falta sustento, busca por tema con `buscar_indice`.
+- La versión del índice es la huella del texto compacto: cambia solo si cambian puntos, documentos, descripciones o relaciones. Si cambió desde el análisis, la pantalla lo avisa.
+- Volver a analizar reemplaza la lista y se confirma antes, con su costo. El costo acumulado de la pregunta queda visible.
+
 ## Índice documental y expediente para IA (0.3)
 
 - `exports/indice` (formato del 16/12/2026, decisión del usuario; reemplaza las cinco hojas históricas porque el sistema empieza limpio en 2027 y no se importará nada): `LEEME`, `CORRESPONDENCIA` (a qué responde cada oficio, recepción, plazo y días hábiles fuera de plazo), `PUNTOS` (una fila por punto; el de un reiterativo remite al original), `DOCUMENTOS` (qué es cada archivo, periodo que cubre, puntos que atiende y `CONSIDERAR_EN_ANALISIS`), `RELACIONES` (qué cubre y por qué) y `REGISTRO_TECNICO` (ruta en el expediente, huella, tamaño). Las hojas se cruzan por código C e `ID_PUNTO` = `<oficio>#<numeral>`. Un anexo **nunca** hereda la fecha, el tipo, el emisor ni el asunto del oficio que lo remite: lo desconocido queda vacío y sin descripción dice «FALTA DESCRIPCIÓN». Las relaciones rechazadas no se incluyen y una copia idéntica remite a su original.

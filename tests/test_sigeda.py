@@ -1637,3 +1637,82 @@ def test_mcp_delivers_originals_without_indexing(context, monkeypatch):
     assert pending["7"] == 0 and pending["8"] == 1
     admin.call("POST", f"{demo_base}/ai-access/pause", json={"paused": True})
     assert mcp.get(path).status_code == 404
+
+
+def test_audit_questions(context, monkeypatch):
+    """Preguntas de auditoría: Opus (simulado) elige en el índice, el auditor ajusta y ChatGPT lee lo aprobado por el MCP."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session as DbSession
+    from sigeda import demo_evaluacion, main, mcp_server, preguntas
+
+    monkeypatch.setenv("SIGEDA_MCP_URL", "https://sade.prueba")
+    admin, _, base, _ = context
+    template = next(entry for entry in admin.call("GET", "/audits") if base.endswith(entry["id"]))["code"]
+    with DbSession(create_engine(os.environ["ADMIN_DATABASE_URL"])) as db, db.begin():
+        code = demo_evaluacion.create(db, template, name=f"Demostración MCP preguntas {uuid4().hex[:6]}")
+    demo = f"/audits/{next(entry for entry in admin.call('GET', '/audits') if entry['code'] == code)['id']}"
+    question = admin.call("POST", f"{demo}/questions", 201, json={"text": "¿El POI 2024 se alinea con los objetivos del PEI?"})
+    assert question["code"] == "P1" and question["analysis"] is None and question["index"]["estimate"]["first_usd"] > question["index"]["estimate"]["next_usd"]
+    assert admin.call("POST", f"{demo}/questions", 201, json={"text": "Segunda pregunta de prueba"})["code"] == "P2"
+
+    seen = {}
+
+    def fake(content, system, schema, model, meter, max_tokens):
+        text = system[1]["text"]
+        seen.update(text=text, cached=system[1]["cache_control"], model=model, question=content[0]["text"], action=meter.action)
+        points = [line[1:line.index("]")] for line in text.split("</puntos>")[0].splitlines() if line.startswith("[")]
+        codes = [line[1:line.index("]")] for line in text.split("<documentos>")[1].splitlines() if line.startswith("[")]
+        return ({"interpretacion": "Alineamiento del POI con el PEI.", "puntos": [{"id_punto": points[0], "motivo": "Pide el POI."},
+                                                                                  {"id_punto": "C9.9.9#1", "motivo": "inventado"}],
+                 "documentos": [{"codigo": value, "prioridad": "imprescindible", "motivo": "Sustenta."} for value in [*codes, codes[0], "C9.9.9"]],
+                 "vacios": [{"aspecto": "Aprobación", "que_pedir": "La resolución."}]},
+                {"model": model, "cost_usd": 0.25, "input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 0})
+
+    monkeypatch.setattr(preguntas, "ask", fake)
+    monkeypatch.setattr(preguntas, "ai_available", lambda: True)
+    api = TestClient(main.app)
+    api.headers["Authorization"] = f"Bearer {admin.token}"
+    path = f"/api/v1{demo}/questions/{question['id']}"
+    result = api.post(f"{path}/analyze", json={}).json()
+    analysis = result["analysis"]
+    assert seen["cached"] == {"type": "ephemeral"} and seen["model"] == preguntas.ADVANCED_MODEL and "POI 2024" in seen["question"]
+    assert "SHA" not in seen["text"] and seen["action"] == "pregunta_auditoria"
+    # Los códigos inventados o repetidos se descartan; lo que no tiene descripción llega sin marcar
+    assert len(analysis["points"]) == 1 and len({entry["code"] for entry in analysis["documents"]}) == len(analysis["documents"])
+    assert all(entry["selected"] == bool(entry["description"]) for entry in analysis["documents"])
+    assert {entry["group"] for entry in analysis["documents"]} <= {"B", "C"} and analysis["gaps"][0]["ask"] == "La resolución."
+    assert result["usage"]["total_usd"] == 0.25 and not result["stale"]
+    again = api.post(f"{path}/analyze", json={}).json()
+    assert again["usage"]["total_usd"] == 0.5 and again["usage"]["runs"] == 2 and again["index"]["estimate"]["warm"]
+
+    chosen = analysis["documents"][:2]
+    selected = admin.call("PUT", f"{demo}/questions/{question['id']}/selection", json={
+        "documents": [entry["document_id"] for entry in reversed(chosen)]})
+    assert [entry["code"] for entry in selected["analysis"]["documents"] if entry["selected"]] == [entry["code"] for entry in chosen]
+    assert all(entry["code"] in selected["prompt"] for entry in chosen) and "pedido = P1" in selected["prompt"]
+    if len(analysis["documents"]) > 2:
+        assert f"- {analysis['documents'][2]['code']} ·" not in selected["prompt"]
+    admin.call("PUT", f"{demo}/questions/{question['id']}/selection", 422, json={"documents": [str(uuid4())]})
+    assert admin.call("GET", f"{demo}/index-search?q={chosen[0]['code']}")[0]["document_id"] == chosen[0]["document_id"]
+
+    session = admin.call("POST", f"{demo}/ai-access", 201)
+    mcp = TestClient(mcp_server.app)
+    call = lambda name, **args: mcp.post(session["path"], json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                                                 "params": {"name": name, "arguments": args}}).json()["result"]
+    data = lambda answer: json.loads(answer["content"][0]["text"])
+    index = data(call("indice_pedido", pedido="P1"))
+    assert [entry["ID_DOCUMENTO"] for entry in index["documentos_por_leer"]] == [entry["code"] for entry in chosen]
+    assert [entry["codigo"] for entry in call("guardar_copias", pedido="P1")["structuredContent"]["archivos"]] == [entry["code"] for entry in chosen]
+    assert not call("obtener_documento", pedido="P1", codigo=analysis["documents"][-1]["code"], forma="enlace")["isError"]
+    assert call("proponer_evaluacion", pedido="P1", punto="1")["isError"] and call("indice_pedido", pedido="P99")["isError"]
+    version = index["version_del_indice"]
+    found = data(call("buscar_indice", consulta="objetivos estratégicos", version=version))
+    assert found["cambio_desde_su_version"] is False and (found["puntos"] or found["documentos"])
+    assert data(call("buscar_indice", version="VANTIGUA"))["cambio_desde_su_version"] is True
+    assert data(call("buscar_indice", consulta="zzzinexistente"))["coincidencias"] == 0
+
+    admin.call("DELETE", f"{demo}/questions/{question['id']}")
+    admin.call("GET", f"{demo}/questions/{question['id']}", 404)
+    assert call("indice_pedido", pedido="P1")["isError"]
+    assert [entry["code"] for entry in admin.call("GET", f"{demo}/questions")["items"]] == ["P2"]

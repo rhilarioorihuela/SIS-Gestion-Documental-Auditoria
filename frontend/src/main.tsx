@@ -2,7 +2,7 @@ import './style.css';
 import './theme-cgr.css';
 import {
   Archive, ArrowDownLeft, ArrowRight, Building2, CalendarDays, ChevronDown, ChevronRight, ClipboardList, Database, FileUp, FolderTree,
-  Coins, KeyRound, LayoutDashboard, LogOut, Mail, Menu, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
+  Coins, KeyRound, LayoutDashboard, LogOut, Mail, Menu, MessageCircleQuestion, Milestone, ScanSearch, Search, Send, Settings2, ShieldCheck, Users, Workflow, X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -16,6 +16,7 @@ import {
   AuditsPage, ChangePassword, CorrespondencePage, ImportsPage, JobsPage, MatrixPage, RepositoryPage,
   EvaluationPage, LetterSheetPage, RequestsPage, SearchPage, SettingsPage, UsersPage, WorkPapersPage,
 } from './pages';
+import { QuestionsPage } from './questions';
 import { Field, Form, Heading, Message, Modal, PasswordInput, value } from './ui';
 
 const modules = [
@@ -26,6 +27,7 @@ const modules = [
     { key: 'papeles', label: 'Papeles de trabajo', icon: FolderTree },
     { key: 'requerimientos', label: 'Requerimientos', icon: ClipboardList },
     { key: 'matriz', label: 'Matriz de seguimiento', icon: Workflow },
+    { key: 'preguntas', label: 'Preguntas de auditoría', icon: MessageCircleQuestion },
     { key: 'repositorio', label: 'Repositorio documental', icon: Archive },
     { key: 'buscador', label: 'Buscador inteligente', icon: ScanSearch },
   ] },
@@ -183,6 +185,7 @@ function App() {
       case 'papeles': content = <WorkPapersPage {...pageProps} key={base} />; break;
       case 'requerimientos': content = <RequestsPage {...pageProps} key={`${base}-${current.detail || ''}`} />; break;
       case 'matriz': content = <MatrixPage {...pageProps} key={base} />; break;
+      case 'preguntas': content = <QuestionsPage {...pageProps} key={`${base}-preguntas-${current.detail || ''}`} />; break;
       case 'repositorio': content = <RepositoryPage {...pageProps} key={`${base}-${current.detail || ''}`} />; break;
       case 'buscador': content = <SearchPage {...pageProps} key={base} />; break;
       case 'procesamientos': content = <JobsPage {...pageProps} key={base} />; break;

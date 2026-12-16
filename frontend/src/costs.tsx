@@ -8,7 +8,7 @@ interface Totals { calls: number; failed: number; pages: number; input_tokens: n
 interface Group extends Totals { key: string; label: string }
 interface UsageItem {
   id: string; created: string; audit_code: string | null; user: string | null; action: string; action_label: string; document: string;
-  pages: number | null; model: string; model_label: string; input_tokens: number; output_tokens: number; cost_usd: number; rate: number | null;
+  pages: number | null; model: string; model_label: string; cache_read_tokens: number; input_tokens: number; output_tokens: number; cost_usd: number; rate: number | null;
   cost_pen: number | null; request_id: string | null;
   ok: boolean; error: string;
 }
@@ -94,7 +94,7 @@ export function CostsPage({ api, download }: { api: Client; download: Downloader
           headings={['Fecha y hora', 'Auditoría', 'Usuario', 'Acción', 'Documento', 'Hojas', 'Modelo', 'Tokens (entrada / salida)', 'Costo', 'Resultado']}
           rows={data.items.map((item) => [dateTime.format(new Date(item.created)), item.audit_code || '—', item.user || 'Proceso automático',
             item.action_label, <span className="costs-document" title={item.request_id ? `Solicitud ${item.request_id}` : undefined}>{item.document || '—'}</span>,
-            item.pages ?? '—', <span title={item.model}>{item.model_label}</span>, `${integer.format(item.input_tokens)} / ${integer.format(item.output_tokens)}`,
+            item.pages ?? '—', <span title={item.model}>{item.model_label}</span>, <span title={item.cache_read_tokens ? `${integer.format(item.cache_read_tokens)} de entrada se leyeron de la memoria temporal, a menor tarifa` : undefined}>{`${integer.format(item.input_tokens)} / ${integer.format(item.output_tokens)}`}</span>,
             <div className="stack-sm"><strong>{soles(item.cost_pen)}</strong>
               <span className="muted">{money(item.cost_usd)}{item.rate ? ` × ${item.rate.toFixed(3)}` : ''}</span></div>, item.ok ? 'Correcta' : <span className="text-danger" title={item.error}>Falló</span>])} />
         {data.pages > 1 && <div className="row-actions costs-pager">

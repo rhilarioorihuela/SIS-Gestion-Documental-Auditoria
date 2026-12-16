@@ -259,28 +259,43 @@ def pdf_content(path, pages, source, limit=None):
     return {"type": "text", "text": body}
 
 
-def ask(content, system, schema, model=None, meter=None):
+def token_counts(usage):
+    """Tokens de entrada totales, de salida, y los leídos y guardados en la memoria temporal (van dentro de la entrada)."""
+    if usage is None:
+        return 0, 0, 0, 0
+    read, write = getattr(usage, "cache_read_input_tokens", 0) or 0, getattr(usage, "cache_creation_input_tokens", 0) or 0
+    return usage.input_tokens + read + write, usage.output_tokens, read, write
+
+
+def ask(content, system, schema, model=None, meter=None, max_tokens=16000):
     """Consulta a Claude con salida estructurada. Devuelve (datos, uso con costo aproximado).
 
     Cada consulta, también la que falla, queda anotada con su costo en «Costos de IA» (`meter` dice qué acción la hizo).
+    `system` puede ser una lista de bloques, con `cache_control` en la parte que se repite entre consultas.
     """
     import anthropic
 
     model = model or MODEL
 
     def failed(message, response=None):
-        tokens = response.usage if response is not None else None
-        record(meter, response.model if response is not None else model, tokens.input_tokens if tokens else 0,
-               tokens.output_tokens if tokens else 0, getattr(response, "_request_id", None), message)
+        total, output, read, write = token_counts(response.usage if response is not None else None)
+        record(meter, response.model if response is not None else model, total, output, getattr(response, "_request_id", None),
+               message, read, write)
         return AnalysisError(message)
 
     try:
-        params = {"model": model, "max_tokens": 16000, "system": system, "messages": [{"role": "user", "content": content}],
+        params = {"model": model, "max_tokens": max_tokens, "system": system, "messages": [{"role": "user", "content": content}],
                   "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": schema}}}
         if model.startswith("claude-haiku"):
             response = claude().messages.create(**params)  # Haiku no ofrece modelo de respaldo en el servidor
         else:
-            response = claude().beta.messages.create(**params, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+            extra = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
+            if max_tokens > 16000:  # respuesta larga: se recibe por partes para que la conexión no venza mientras piensa
+                with claude().beta.messages.stream(**params, **extra) as stream:
+                    response = stream.get_final_message()
+                    response._request_id = stream.request_id
+            else:
+                response = claude().beta.messages.create(**params, **extra)
     except anthropic.AuthenticationError:
         raise failed("La clave de Anthropic no es válida. Revise la configuración del servidor.") from None
     except anthropic.RateLimitError:
@@ -299,10 +314,11 @@ def ask(content, system, schema, model=None, meter=None):
         data = json.loads(text)
     except ValueError:
         raise failed("La respuesta de la IA no tuvo el formato esperado. Intente nuevamente.", response) from None
-    usage = {"input_tokens": response.usage.input_tokens, "output_tokens": response.usage.output_tokens,
+    total, output, read, write = token_counts(response.usage)
+    usage = {"input_tokens": total, "output_tokens": output, "cache_read_tokens": read, "cache_write_tokens": write,
              "model": response.model, "request_id": response._request_id}
     # El costo se calcula con el modelo que realmente respondió (puede ser el de respaldo, no el pedido).
-    cost = record(meter, response.model, usage["input_tokens"], usage["output_tokens"], usage["request_id"])
+    cost = record(meter, response.model, total, output, usage["request_id"], cache_read=read, cache_write=write)
     if cost is not None:
         usage["cost_usd"] = round(cost, 5)
     return data, usage

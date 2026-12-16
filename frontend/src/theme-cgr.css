@@ -448,3 +448,24 @@ ol.steps li { display: list-item; }
   border-left: 3px solid #e9a23b; background: #fffaf0; border-radius: 6px; }
 .correction-list li p { margin: 4px 0 0; }
 .prompt-text { width: 100%; line-height: 1.5; font-family: inherit; }
+
+/* Preguntas de auditoría */
+.question-index, .question-text, .question-cost { padding: 14px 20px; margin-bottom: 15px; display: grid; gap: 6px; justify-items: start; }
+.question-index p, .question-text p, .question-cost p { margin: 0; }
+.question-text p:first-child { display: flex; gap: 10px; align-items: flex-start; }
+.question-text svg { flex: none; margin-top: 2px; color: #0047b3; }
+.question-run { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 15px; }
+.question-section { padding: 16px 20px; margin-bottom: 15px; display: grid; gap: 10px; }
+.question-section h2, .question-section h3, .question-section p { margin: 0; }
+.question-section h2 { font-size: 17px; font-weight: 700; }
+.question-section h3 { font-size: 15px; font-weight: 700; margin-top: 6px; }
+.question-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.question-points, .question-documents { list-style: none; margin: 0; padding: 0; display: grid; }
+.question-points li, .question-documents li { border-top: 1px solid #e3e6ea; padding: 10px 0; overflow-wrap: anywhere; }
+.question-points summary { cursor: pointer; color: #0047b3; }
+.question-documents label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+.question-documents label input { flex: none; width: 17px; height: 17px; margin-top: 2px; }
+.question-documents .badge { margin-left: 8px; }
+.question-documents li > div { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.question-documents li .button { flex: none; }
+.question-prompt { width: 100%; font-family: inherit; font-size: 13px; line-height: 1.5; resize: vertical; }

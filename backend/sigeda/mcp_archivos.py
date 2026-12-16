@@ -86,7 +86,8 @@ def pick(ctx, letter, args, documents):
     code = str(args.get("codigo") or "").strip()
     entry = documents.get(code)
     if entry is None:
-        raise Problem(f"El código «{code}» no pertenece a este pedido. Use indice_pedido o listar_documentos.")
+        raise Problem(f"El código «{code}» no pertenece a {'esta auditoría' if letter.paper_code[:1] == 'P' else 'este pedido'}. "
+                      "Use indice_pedido o listar_documentos.")
     path = original_path(ctx, entry["document_id"])
     if path is None:
         raise Problem(f"{code}: el original no está en el almacenamiento de SADE (registro histórico sin archivo). "
@@ -465,7 +466,7 @@ def tool_copies(ctx, session, letter, args, documents):
     for wanted in codes:
         code = canonical.get(wanted.upper())
         if code is None:
-            problems.append(f"{wanted}: no pertenece a este pedido.")
+            problems.append(f"{wanted}: no pertenece a {'esta auditoría' if letter.paper_code[:1] == 'P' else 'este pedido'}.")
             continue
         entry = documents[code]
         path = original_path(ctx, entry["document_id"])

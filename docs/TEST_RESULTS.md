@@ -1,5 +1,15 @@
 # Resultados de pruebas
 
+## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: preguntas de auditoría
+
+- `pytest tests`: **43 aprobadas** (nueva: `test_audit_questions`, con Opus simulado y el MCP real). Base `sigeda_test` migrada a
+  `0023`. `npm run build` correcto.
+- Corrida real con Opus 5.5 sobre el expediente ficticio (8 puntos, 5 documentos): primera pregunta 28 s y **US$ 0.048** (3 062
+  tokens guardados en memoria, 1 621 de salida); segunda 8 s y **US$ 0.015** (3 062 tokens releídos de la memoria, 718 de salida).
+  La segunda trataba un tema sin documentos: no eligió ninguno y dijo qué pedir. El estimado se ajustó con esta medición.
+- Captura en Edge de la lista, el detalle, «Agregar documento» y el ancho de celular: sin errores de página.
+- Pendiente: costo con el índice real del servidor y lectura en ChatGPT.
+
 ## Versión 0.3 (en desarrollo) — 16 de diciembre de 2026: índice documental optimizado
 
 - `pytest tests`: **42 aprobadas** (nuevas: `test_document_index`, `test_annex_own_data`, `test_index_consideration`). Base `sigeda_test`

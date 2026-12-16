@@ -44,11 +44,15 @@ MAX_EXPORT = 100_000
 
 # Tarifa pública en US$ por millón de tokens (entrada, salida). Si Anthropic cambia sus precios, se actualiza aquí.
 PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
+# Memoria temporal (caché) de Claude: guardar cuesta 1.25 veces la entrada (dura 5 minutos); releer, una fracción de ella.
+CACHE_WRITE = 1.25
+CACHE_READ = {"claude-haiku-5-5": 0.1, "claude-sonnet-5-5": 0.05, "claude-opus-5-5": 0.05}
 MODEL_LABELS = {"claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5"}
 ACTIONS = {
     "oficio_emitido": "Leer oficio emitido",
     "documento_recibido": "Leer documento recibido",
     "anexo_puntos": "Relacionar anexo con los puntos",
+    "pregunta_auditoria": "Analizar pregunta de auditoría",
 }
 
 
@@ -85,16 +89,19 @@ def model_label(model):
                 model or "—")
 
 
-def cost_of(model, input_tokens, output_tokens):
+def cost_of(model, input_tokens, output_tokens, cache_read=0, cache_write=0):
+    """Costo en US$. input_tokens es el total de entrada, incluidos los leídos y guardados en la memoria temporal."""
     price = price_of(model)
     if price is None:
         return None
-    return round((input_tokens * price[0] + output_tokens * price[1]) / 1_000_000, 6)
+    ratio = next((value for name, value in CACHE_READ.items() if model.startswith(name)), 0.1)
+    charged = (input_tokens - cache_read - cache_write) + cache_read * ratio + cache_write * CACHE_WRITE
+    return round((charged * price[0] + output_tokens * price[1]) / 1_000_000, 6)
 
 
-def record(meter, model, input_tokens=0, output_tokens=0, request_id=None, error=""):
+def record(meter, model, input_tokens=0, output_tokens=0, request_id=None, error="", cache_read=0, cache_write=0):
     """Anota la consulta en una transacción propia. Devuelve el costo calculado (o None si el modelo no tiene tarifa)."""
-    cost = cost_of(model, input_tokens, output_tokens)
+    cost = cost_of(model, input_tokens, output_tokens, cache_read, cache_write)
     if meter is None:
         return cost
     try:
@@ -105,6 +112,7 @@ def record(meter, model, input_tokens=0, output_tokens=0, request_id=None, error
                 id=m.identity(), audit_id=meter.audit_id, user_id=meter.user_id or None, created=m.now(),
                 action=meter.action[:40], document_id=meter.document_id, document=(meter.document or "")[:300],
                 pages=meter.pages, model=(model or "")[:60], input_tokens=input_tokens or 0, output_tokens=output_tokens or 0,
+                cache_read_tokens=cache_read, cache_write_tokens=cache_write,
                 cost_usd=cost or 0, request_id=(request_id or None) and str(request_id)[:120], ok=not error,
                 error=(error or "")[:300]))
     except Exception:  # el registro de costos nunca debe interrumpir el trabajo del auditor
@@ -228,7 +236,8 @@ def detail_query(since, until, audit_id):
 def item_view(usage, audit_code, user_name, rate):
     return {"id": usage.id, "created": usage.created.isoformat(), "audit_code": audit_code, "user": user_name,
             "action": usage.action, "action_label": ACTIONS.get(usage.action, usage.action), "document": usage.document,
-            "pages": usage.pages, "model": usage.model, "model_label": model_label(usage.model), "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+            "pages": usage.pages, "model": usage.model, "model_label": model_label(usage.model), "cache_read_tokens": usage.cache_read_tokens,
+            "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
             "cost_usd": float(usage.cost_usd), "rate": float(rate) if rate is not None else None,
             "cost_pen": float(usage.cost_usd * rate) if rate is not None else None, "request_id": usage.request_id, "ok": usage.ok, "error": usage.error}
 

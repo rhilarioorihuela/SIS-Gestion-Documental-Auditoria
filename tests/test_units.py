@@ -343,6 +343,9 @@ def test_ai_costs_prices_and_bcrp_rates():
     assert price_of("claude-opus-5-5") == (4.0, 20.0) and price_of("claude-haiku-5-5-20261001") == (0.10, 0.50)
     assert price_of("claude-haiku-5-50") is None and cost_of("otro-modelo", 10, 10) is None
     assert cost_of("claude-opus-5-5", 1000, 500) == 0.014
+    # Memoria temporal: guardar cuesta 1.25 veces la entrada; releer con Opus, el 5 %
+    assert cost_of("claude-opus-5-5", 1_000_000, 0, cache_write=1_000_000) == 5.0
+    assert cost_of("claude-opus-5-5", 1_000_000, 0, cache_read=1_000_000) == 0.2
     payload = {"periods": [{"name": "11.Dic.26", "values": ["3.471"]}, {"name": "08.Dic.26", "values": ["n.d."]},
                            {"name": "02.Set.26", "values": ["3.512"]}, {"name": "05.Ene.27", "values": ["99"]}]}
     assert parse_rates(payload) == [(date(2026, 12, 11), Decimal("3.471")), (date(2026, 9, 2), Decimal("3.512"))]

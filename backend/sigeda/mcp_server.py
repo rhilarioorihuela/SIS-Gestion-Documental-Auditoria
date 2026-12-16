@@ -20,7 +20,7 @@ from fastapi import Body, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from sqlalchemy import func, select
 
-from . import cadena, evaluacion, mcp_archivos, models as m
+from . import cadena, evaluacion, mcp_archivos, models as m, preguntas
 from .config import Session
 from .security import Scope, set_scope
 from .workflow import log
@@ -58,9 +58,12 @@ INSTRUCTIONS = (
     "auditor la revisa en SADE. Solo se aceptan códigos de sustento que figuren en indice_pedido o indice_punto. "
     "Copias: si el auditor pide conservar documentos en ChatGPT, usa guardar_copias. Si un archivo ya está en esta "
     "conversación como adjunto o como copia guardada (su nombre empieza con el código SADE, p. ej. «C2.1.2.4 - …»), léelo "
-    "desde esa copia y no llames a SADE para ese archivo.")
+    "desde esa copia y no llames a SADE para ese archivo. PREGUNTAS DE AUDITORÍA: si la indicación del auditor trae un código "
+    "P1, P2…, pásalo en 'pedido'; lee solo los documentos que enumera (pueden venir de varios oficios) y, si falta sustento, "
+    "usa buscar_indice con el tema. En ese caso no se evalúan numerales ni se usa proponer_evaluacion.")
 
-PEDIDO = {"type": "string", "description": "Pedido a evaluar: código C1… o número del oficio original (de listar_pedidos)"}
+PEDIDO = {"type": "string", "description": "Pedido a evaluar: código C1… o número del oficio original (de listar_pedidos). "
+          "Para una pregunta de auditoría, su código (P1, P2…)"}
 
 DESDE_ARCHIVO = {"type": "integer", "minimum": 1, "description": "N.º del primer archivo del tramo (1 por defecto; use 'siguiente')"}
 
@@ -94,6 +97,14 @@ TOOLS = [
      "inputSchema": {"type": "object", "additionalProperties": False, "required": ["pedido"], "properties": {
          "pedido": PEDIDO, "desde": DESDE_ARCHIVO,
          "pagina": {"type": "integer", "minimum": 1, "description": "Forma anterior (tramos de 60); prefiera 'desde'"}}},
+     "annotations": {"readOnlyHint": True, "openWorldHint": False}},
+    {"name": "buscar_indice", "title": "Buscar en el índice de la auditoría",
+     "description": "Busca un tema en el índice documental de TODA la auditoría (puntos pedidos y descripción de los archivos) "
+                    "y entrega solo las filas que coinciden. Úselo cuando a una pregunta de auditoría le falte sustento. Con "
+                    "'version' (la que figura en la indicación) informa además si el índice cambió.",
+     "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
+         "consulta": {"type": "string", "description": "Tema a buscar, con 1 a 6 palabras clave"},
+         "version": {"type": "string", "description": "Versión del índice que ya conoce, por ejemplo V3F9A1C2B"}}},
      "annotations": {"readOnlyHint": True, "openWorldHint": False}},
     {"name": "indice_punto", "title": "Índice de un numeral",
      "description": "Índice documental de UN numeral (hoja PUNTOS de INDICE_DOCUMENTAL.xlsx de SADE): el oficio que se "
@@ -234,6 +245,9 @@ def find_request(ctx, session, args):
     wanted = str(args.get("pedido") or "").strip()
     if not wanted:
         raise Missing("Indique el pedido (código C1… o número del oficio). Use listar_pedidos para verlos.")
+    question = preguntas.find_question(ctx, wanted)
+    if question:
+        return question
     base = ctx.query(m.Correspondence).where(m.Correspondence.direction == "emitida", ~m.Correspondence.annulled)
     letter = (ctx.db.scalar(base.where(func.upper(m.Correspondence.paper_code) == wanted.upper()))
               or ctx.db.scalar(base.where(func.upper(m.Correspondence.number) == wanted.upper()).limit(1)))
@@ -243,6 +257,8 @@ def find_request(ctx, session, args):
 
 
 def documents(ctx, letter):
+    if isinstance(letter, preguntas.QuestionScope):
+        return preguntas.audit_documents(ctx)
     return {entry["codigo"]: entry for entry in evaluacion.chain_documents(ctx, cadena.chain_letters(ctx, letter))}
 
 
@@ -348,6 +364,10 @@ def tool_search(ctx, session, letter, args):
     return results or f"No se encontró «{query}» en el texto disponible."
 
 
+def tool_index_search(ctx, _session, _letter, args):
+    return preguntas.search_index(ctx, args)
+
+
 def tool_propose(ctx, session, letter, args):
     view = evaluacion.evaluation_view(ctx, letter)
     proposal, problem = evaluacion.store_proposal(ctx, view["points"], args, "mcp", session.id,
@@ -379,10 +399,26 @@ def with_files(tool):
 
 HANDLERS = {"listar_pedidos": tool_requests, "listar_puntos": tool_points, "listar_documentos": with_inventory(tool_documents), "leer_documento": tool_read,
             "buscar_texto": tool_search, "proponer_evaluacion": tool_propose,
-            "indice_pedido": with_files(mcp_archivos.tool_index), "indice_punto": with_files(mcp_archivos.tool_point),
+            "indice_pedido": with_files(mcp_archivos.tool_index), "indice_punto": with_files(mcp_archivos.tool_point), "buscar_indice": tool_index_search,
             "guardar_copias": with_files(mcp_archivos.tool_copies),
             "obtener_documento": with_files(mcp_archivos.tool_original),
             "leer_paginas": with_files(mcp_archivos.tool_pages), "leer_excel": with_files(mcp_archivos.tool_excel)}
+
+WITHOUT_REQUEST = ("listar_pedidos", "buscar_indice")  # trabajan sobre toda la auditoría
+ONLY_REQUEST = ("listar_puntos", "indice_punto", "proponer_evaluacion")  # no aplican a una pregunta de auditoría
+
+
+def run_tool(ctx, session, name, letter, args):
+    if isinstance(letter, preguntas.QuestionScope):
+        if name in ONLY_REQUEST:
+            return text_result(f"{name} es para evaluar un pedido. Para la pregunta {letter.paper_code} use los documentos de la "
+                               "indicación y, si falta sustento, buscar_indice.", error=True)
+        if name == "indice_pedido":
+            return preguntas.question_index(ctx, letter)
+        if name == "guardar_copias" and not args.get("codigos"):
+            codes = preguntas.selected_codes(ctx, letter, documents(ctx, letter))
+            args = {**args, "codigos": codes[:mcp_archivos.MAX_COPIES], "punto": None}
+    return HANDLERS[name](ctx, session, letter, args)
 
 
 def answer(ctx, session, message):
@@ -411,20 +447,22 @@ def answer(ctx, session, message):
         result = {"contents": [mcp_archivos.widget_resource()]}
     elif method == "tools/call":
         name, args = params.get("name"), params.get("arguments") or {}
-        handler = HANDLERS.get(name)
-        if handler is None:
+        if name not in HANDLERS:
             return {"jsonrpc": "2.0", "id": ident, "error": {"code": -32602, "message": f"Herramienta desconocida: {name}"}}
         session.calls += 1
         session.last_used = m.now()
         try:
-            letter = None if name == "listar_pedidos" else find_request(ctx, session, args)
+            if session.letter_id and name == "buscar_indice":
+                raise Missing("Este acceso temporal es de un solo pedido y no permite buscar en toda la auditoría.")
+            letter = None if name in WITHOUT_REQUEST else find_request(ctx, session, args)
+            ready = True
         except Missing as problem:
-            letter, output = None, text_result(str(problem), error=True)
+            letter, ready, output = None, False, text_result(str(problem), error=True)
         log(ctx, "ia_externa_consulta", letter.id if letter else (session.letter_id or session.id), session=session.id,
             tool=name, args={key: str(value)[:200] for key, value in args.items() if key != "sustento"})
         try:
-            if letter is not None or name == "listar_pedidos":
-                output = handler(ctx, session, letter, args)
+            if ready:
+                output = run_tool(ctx, session, name, letter, args)
         except Exception:  # noqa: BLE001 - la IA recibe un error legible; el detalle queda en el registro del servidor
             logger.exception("Error en la herramienta MCP %s", name)
             output = text_result("No se pudo completar la consulta en SADE. Intente de nuevo o con otros datos.", error=True)

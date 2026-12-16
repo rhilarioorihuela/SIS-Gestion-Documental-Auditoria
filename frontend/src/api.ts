@@ -320,3 +320,26 @@ export interface CorrectionRequest {
   id: string; letter_id: string; text: string; status: 'pendiente' | 'atendida'; created: string; requester: string;
   resolver: string; resolved: string | null; resolution: string; letter: LetterSummary;
 }
+
+// --- Preguntas de auditoría ---
+export interface QuestionIndex {
+  version: string; points: number; documents: number; without_description: number; ai: boolean;
+  estimate: { tokens: number; warm: boolean; first_usd: number; next_usd: number; cost_usd: number };
+}
+export interface QuestionBrief {
+  id: string; code: string; text: string; created: string; author: string | null; analyzed: string | null; selected: number; points: number;
+  cost_usd: number | null;
+}
+export interface QuestionDocument {
+  document_id: string; code: string; available: boolean; selected?: boolean; group?: 'B' | 'C' | 'M';
+  priority?: 'imprescindible' | 'complementario'; reason?: string; name?: string; kind?: string | null; date?: string | null;
+  period?: string | null; description?: string | null; attends?: { point: string; type: string; confirmed: boolean }[];
+}
+export interface AuditQuestion extends QuestionBrief {
+  hints: string; index: QuestionIndex; index_version: string | null; stale: boolean; new_documents?: string[]; prompt: string | null;
+  usage: { cost_usd?: number; total_usd?: number; runs?: number; input_tokens?: number; output_tokens?: number; cache_read_tokens?: number };
+  analysis: {
+    interpretation: string; gaps: { aspect: string; ask: string }[]; documents: QuestionDocument[];
+    points: { id: string; reason: string; summary: string; text: string; office: string | null }[];
+  } | null;
+}

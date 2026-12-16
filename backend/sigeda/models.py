@@ -670,6 +670,8 @@ class AIUsage(Scoped, Base):
     model: Mapped[str] = mapped_column(String(60), default="")
     input_tokens: Mapped[int] = mapped_column(Integer, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)   # incluidos en input_tokens, con otra tarifa
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Numeric(12, 6), default=0)
     request_id: Mapped[str | None] = mapped_column(String(120))
     ok: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -689,3 +691,22 @@ class CorrectionRequest(Scoped, Base):
     resolved_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     resolved: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolution: Mapped[str] = mapped_column(Text, default="")
+
+
+class AuditQuestion(Scoped, Base):
+    """Pregunta de auditoría: lo que propuso Claude a partir del índice y los documentos que eligió el auditor. Migración 0023."""
+
+    __tablename__ = "audit_questions"
+    __table_args__ = (*scoped(), UniqueConstraint("audit_id", "number"))
+    number: Mapped[int] = mapped_column(Integer)
+    text: Mapped[str] = mapped_column(Text)
+    hints: Mapped[str] = mapped_column(Text, default="")
+    analysis: Mapped[dict | None] = mapped_column(JSONB)
+    selection: Mapped[list] = mapped_column(JSONB, default=list)
+    index_version: Mapped[str | None] = mapped_column(String(20))
+    usage: Mapped[dict] = mapped_column(JSONB, default=dict)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    analyzed: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
